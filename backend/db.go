@@ -47,10 +47,16 @@ func initDB() {
 		title TEXT NOT NULL,
 		start_time DATETIME NOT NULL,
 		end_time DATETIME NOT NULL,
+		ranking_finalized INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL
 	);`
 	if _, err := db.Exec(createContestsTableSQL); err != nil {
 		log.Fatal("コンテストテーブルの作成に失敗しました:", err)
+	}
+
+	// 既存の discoder.db に ranking_finalized カラムが無い場合のみ追加する
+	if err := ensureContestRankingFinalizedColumn(); err != nil {
+		log.Fatal("contestsテーブルのマイグレーションに失敗しました:", err)
 	}
 
 	createContestParticipantsTableSQL := `CREATE TABLE IF NOT EXISTS contest_participants (
@@ -248,7 +254,7 @@ func AddScoreIfFirstAC(userID, problemID, contestID string) (bool, int, error) {
 	if contestID == "" {
 		return false, 0, nil
 	}
-	
+
 	// 1. すでにこのコンテストでAC済みかチェック
 	var dummy string
 	err := db.QueryRow("SELECT user_id FROM ac_records WHERE user_id = ? AND problem_id = ? AND contest_id = ?", userID, problemID, contestID).Scan(&dummy)
@@ -265,15 +271,109 @@ func AddScoreIfFirstAC(userID, problemID, contestID string) (bool, int, error) {
 
 	// 3. トランザクションで安全にスコア加算とAC記録を同時に行う
 	tx, err := db.Begin()
-	if err != nil { return false, 0, err }
+	if err != nil {
+		return false, 0, err
+	}
 	defer tx.Rollback()
 
 	_, err = tx.Exec("UPDATE contest_participants SET score = score + ? WHERE contest_id = ? AND user_id = ?", score, contestID, userID)
-	if err != nil { return false, 0, err }
+	if err != nil {
+		return false, 0, err
+	}
 
 	_, err = tx.Exec("INSERT INTO ac_records (user_id, problem_id, contest_id, ac_time) VALUES (?, ?, ?, ?)", userID, problemID, contestID, time.Now())
-	if err != nil { return false, 0, err }
+	if err != nil {
+		return false, 0, err
+	}
+
+	_, err = tx.Exec("UPDATE contests SET ranking_finalized = 0 WHERE id = ?", contestID)
+	if err != nil {
+		return false, 0, err
+	}
 
 	tx.Commit()
 	return true, score, nil
+}
+
+func getAllContestIDs() ([]string, error) {
+	rows, err := db.Query("SELECT id FROM contests ORDER BY start_time DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func ensureContestRankingFinalizedColumn() error {
+	rows, err := db.Query("PRAGMA table_info(contests)")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	hasColumn := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dfltValue sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk); err != nil {
+			return err
+		}
+		if name == "ranking_finalized" {
+			hasColumn = true
+			break
+		}
+	}
+
+	if !hasColumn {
+		if _, err := db.Exec("ALTER TABLE contests ADD COLUMN ranking_finalized INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		log.Println("[DB] contests テーブルに ranking_finalized カラムを追加しました。")
+	}
+	return nil
+}
+
+type ContestExportTarget struct {
+	ID      string
+	EndTime time.Time
+}
+
+// ランキング未確定 (ranking_finalized = 0) のコンテストのみ取得する
+func getUnfinalizedContests() ([]ContestExportTarget, error) {
+	rows, err := db.Query("SELECT id, end_time FROM contests WHERE ranking_finalized = 0 ORDER BY start_time DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []ContestExportTarget
+	for rows.Next() {
+		var c ContestExportTarget
+		if err := rows.Scan(&c.ID, &c.EndTime); err != nil {
+			return nil, err
+		}
+		targets = append(targets, c)
+	}
+	return targets, nil
+}
+
+// コンテストのランキング確定フラグを更新する
+func setContestRankingFinalized(contestID string, finalized bool) error {
+	val := 0
+	if finalized {
+		val = 1
+	}
+	_, err := db.Exec("UPDATE contests SET ranking_finalized = ? WHERE id = ?", val, contestID)
+	return err
 }
