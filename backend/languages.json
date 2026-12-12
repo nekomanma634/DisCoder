@@ -68,12 +68,5 @@
     "version_cmd": "ruby --version",
     "compile_cmd": "",
     "run_cmd": "ruby /host/{filepath}"
-  },
-  ".kt": {
-    "package": "kotlin",
-    "check_cmd": "kotlinc",
-    "version_cmd": "kotlin -version",
-    "compile_cmd": "kotlinc /host/{filepath} -include-runtime -d /tmp/prog.jar",
-    "run_cmd": "java -jar /tmp/prog.jar"
   }
 }
