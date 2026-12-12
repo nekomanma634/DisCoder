@@ -6,6 +6,8 @@ import ContestDetail from './pages/ContestDetail';
 import ProblemDetail from './pages/ProblemDetail';
 import ContestList from './pages/ContestList';
 import ContestRanking from './pages/ContestRanking';
+import UserRanking from './pages/UserRanking';
+import UserProfile from './pages/UserProfile';
 
 const theme = createTheme({
   palette: {
@@ -30,7 +32,10 @@ function App() {
             <Routes>
               <Route path="/" element={<Home />} />
               
-              {/* <Route path="/ranking" element={<ContestRanking />} /> このurlはユーザランキングに使う */}
+              {/* 全ユーザーを含めたランキング */}
+              <Route path="/ranking" element={<UserRanking />} />
+              {/* ユーザ情報のページ */}
+              <Route path="/users/:discordId" element={<UserProfile />} />
               {/* コンテストごとのランキングページ*/}
               <Route path="/contests/:contestId/ranking" element={<ContestRanking />} />
               {/* コンテスト一覧ページ */}
