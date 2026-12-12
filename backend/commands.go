@@ -222,6 +222,10 @@ func registerCommands(dg *discordgo.Session) {
 				},
 			},
 		},
+		{
+			Name:        "recalc_ratings",
+			Description: "【Admin/Staff専用】全ユーザーのレーティング再計算とプロフィール(アイコン等)のWeb出力を行います",
+		},
 	}
 
 	for _, cmd := range commands {
@@ -248,6 +252,12 @@ func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		log.Println("DMチャンネル作成エラー:", err)
 		return
 	}
+
+	go func(u *discordgo.User) {
+		if _, isReg, err := getUserRole(u.ID); err == nil && isReg {
+			_ = updateUserDiscordProfile(u.ID, u.Username, getDiscordDisplayName(u), u.AvatarURL("256"))
+		}
+	}(user)
 
 	switch data.Name {
 	case "hello":
@@ -280,5 +290,7 @@ func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		handleContestRanking(s, i, user, data)
 	case "export_web":
 		handleExportWeb(s, i, user, data)
+	case "recalc_ratings":
+		handleRecalcRatings(s, i, user)
 	}
 }
