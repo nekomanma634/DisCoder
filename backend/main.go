@@ -55,9 +55,15 @@ func main() {
 	// スラッシュコマンドの登録
 	registerCommands(dg)
 
+	// 時間経過コールバック用スケジューラの起動
+	initScheduler(dg)
+
 	fmt.Println("Botが起動しました！終了するには CTRL-C を押してください。")
 
 	sc := make(chan os.Signal, 1)
 	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM, os.Interrupt)
 	<-sc
+
+	// 終了時に全スケジュールジョブを安全に停止
+	appScheduler.Stop()
 }

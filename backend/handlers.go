@@ -1012,8 +1012,207 @@ func handleExportWeb(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 		os.WriteFile(filepath.Join(webContestsRoot, "index.json"), indexBytes, os.ModePerm)
 	}
 
+	if err := exportContestRankingToWeb(contestID); err != nil {
+		log.Printf("[WARN] [EXPORT] 初回ランキング出力に失敗 (%s): %v\n", contestID, err)
+	}
+
 	log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
 
 	successMsg := fmt.Sprintf("✅ **Web向けエクスポート完了！**\n\nコンテスト **`%s`** と内包される **%d問** のデータを抽出しました。\n`meta.json` および `index.json` も更新済みです。", contestID, len(problemsMeta))
 	editEphemeral(s, i, successMsg)
+}
+
+type WebRankingEntry struct {
+	Rank     int     `json:"rank"`
+	Username string  `json:"username"`
+	Score    int     `json:"score"`
+	LastAC   *string `json:"last_ac"` // 未ACの場合は null
+}
+
+type WebContestRanking struct {
+	ContestID string            `json:"contest_id"`
+	UpdatedAt string            `json:"updated_at"`
+	Rankings  []WebRankingEntry `json:"rankings"`
+}
+
+// DBからWeb出力用のランキング配列を生成する
+func buildWebRankingEntries(contestID string) ([]WebRankingEntry, error) {
+	participants, err := getContestRankingDB(contestID)
+	if err != nil {
+		return nil, fmt.Errorf("ランキング取得失敗 (%s): %w", contestID, err)
+	}
+
+	entries := make([]WebRankingEntry, 0, len(participants))
+	for idx, p := range participants {
+		var lastACStr *string
+		if p.LastAC != nil {
+			formatted := p.LastAC.Local().Format(time.RFC3339)
+			lastACStr = &formatted
+		}
+		entries = append(entries, WebRankingEntry{
+			Rank:     idx + 1,
+			Username: p.Username,
+			Score:    p.Score,
+			LastAC:   lastACStr,
+		})
+	}
+	return entries, nil
+}
+
+// 既存の ranking.json を読み込む
+func readWebContestRanking(filePath string) (*WebContestRanking, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	var payload WebContestRanking
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, err
+	}
+	return &payload, nil
+}
+
+// 2つのランキング配列に齟齬がないか比較する (updated_at は比較対象外)
+func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Rank != b[i].Rank || a[i].Username != b[i].Username || a[i].Score != b[i].Score {
+			return false
+		}
+		if (a[i].LastAC == nil) != (b[i].LastAC == nil) {
+			return false
+		}
+		if a[i].LastAC != nil && b[i].LastAC != nil && *a[i].LastAC != *b[i].LastAC {
+			// オフセット表記の揺れ対策として RFC3339 時刻同値性も確認
+			t1, err1 := time.Parse(time.RFC3339, *a[i].LastAC)
+			t2, err2 := time.Parse(time.RFC3339, *b[i].LastAC)
+			if err1 != nil || err2 != nil || !t1.Equal(t2) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ランキング配列を ranking.json へ原子的に書き出す
+func writeWebContestRanking(contestID string, entries []WebRankingEntry) error {
+	payload := WebContestRanking{
+		ContestID: contestID,
+		UpdatedAt: time.Now().Local().Format(time.RFC3339),
+		Rankings:  entries,
+	}
+
+	dstContestDir := filepath.Join("..", "frontend", "public", "contests", contestID)
+	if err := os.MkdirAll(dstContestDir, os.ModePerm); err != nil {
+		return err
+	}
+
+	jsonBytes, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	finalPath := filepath.Join(dstContestDir, "ranking.json")
+	tmpPath := finalPath + ".tmp"
+	if err := os.WriteFile(tmpPath, jsonBytes, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, finalPath)
+}
+
+// 指定したコンテストのランキングを強制的に書き出す (/export_web から呼び出し)
+func exportContestRankingToWeb(contestID string) error {
+	if !isContestExists(contestID) {
+		return fmt.Errorf("コンテスト %s はDBに存在しません", contestID)
+	}
+	entries, err := buildWebRankingEntries(contestID)
+	if err != nil {
+		return err
+	}
+	return writeWebContestRanking(contestID, entries)
+}
+
+// Web公開済みの未確定コンテストを対象にランキングを更新する
+// ・開催中 / 開始前: 毎回最新ランキングを書き出す
+// ・終了済み (未確定): 既存 ranking.json との齟齬を確認し、一致していればそのまま確定。
+//
+//	齟齬があれば最新を書き出して再確認後に確定し、次回以降・再起動時は完全にスキップする。
+func exportAllPublishedRankingsToWeb() error {
+	targets, err := getUnfinalizedContests()
+	if err != nil {
+		return err
+	}
+
+	if len(targets) == 0 {
+		log.Println("[INFO] [EXPORT] 更新対象の未確定コンテストはありません（終了・確定済みのためスキップ）。")
+		return nil
+	}
+
+	webContestsRoot := filepath.Join("..", "frontend", "public", "contests")
+	now := time.Now()
+	updatedCount := 0
+	finalizedCount := 0
+
+	for _, c := range targets {
+		dstContestDir := filepath.Join(webContestsRoot, c.ID)
+		// /export_web で公開済みのディレクトリだけを対象にする
+		if info, err := os.Stat(dstContestDir); err != nil || !info.IsDir() {
+			continue
+		}
+
+		latestEntries, err := buildWebRankingEntries(c.ID)
+		if err != nil {
+			log.Printf("[ERROR] [EXPORT] コンテスト %s のランキング生成失敗: %v\n", c.ID, err)
+			continue
+		}
+
+		// 開催中または開始前のコンテストは通常通り定期更新する
+		if !now.After(c.EndTime) {
+			if err := writeWebContestRanking(c.ID, latestEntries); err != nil {
+				log.Printf("[ERROR] [EXPORT] コンテスト %s のランキング出力失敗: %v\n", c.ID, err)
+				continue
+			}
+			updatedCount++
+			continue
+		}
+
+		// --- 終了済みコンテストの初回整合性チェック ---
+		rankingPath := filepath.Join(dstContestDir, "ranking.json")
+		existing, err := readWebContestRanking(rankingPath)
+
+		if err == nil && existing.ContestID == c.ID && isRankingEntriesEqual(existing.Rankings, latestEntries) {
+			// 齟齬なし: ファイル書き換えは不要。確定フラグを立てて次回以降・再起動時もスキップ
+			if err := setContestRankingFinalized(c.ID, true); err != nil {
+				log.Printf("[ERROR] [DB] コンテスト %s の確定フラグ更新失敗: %v\n", c.ID, err)
+				continue
+			}
+			log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s のランキングに齟齬なし。確定済みとして次回以降スキップします。\n", c.ID)
+			finalizedCount++
+			continue
+		}
+
+		// 齟齬あり (または未出力): 最新ランキングを書き出して再検証する
+		log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s のランキングに齟齬を検出（または未出力）。最終データを書き出します。\n", c.ID)
+		if err := writeWebContestRanking(c.ID, latestEntries); err != nil {
+			log.Printf("[ERROR] [EXPORT] 終了済みコンテスト %s の最終ランキング出力失敗: %v\n", c.ID, err)
+			continue
+		}
+		updatedCount++
+
+		// 書き出し直後の整合性チェック
+		verified, err := readWebContestRanking(rankingPath)
+		if err == nil && verified.ContestID == c.ID && isRankingEntriesEqual(verified.Rankings, latestEntries) {
+			if err := setContestRankingFinalized(c.ID, true); err != nil {
+				log.Printf("[ERROR] [DB] コンテスト %s の確定フラグ更新失敗: %v\n", c.ID, err)
+				continue
+			}
+			log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s の最終ランキング同期を確認。次回以降スキップします。\n", c.ID)
+			finalizedCount++
+		}
+	}
+
+	log.Printf("[INFO] [EXPORT] ランキング同期完了 (更新: %d件, 終了確定: %d件)\n", updatedCount, finalizedCount)
+	return nil
 }
