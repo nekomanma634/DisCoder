@@ -187,16 +187,36 @@ func isUserJoinedContest(contestID, userID string) bool {
 
 // ランキング取得用の構造体
 type ContestParticipant struct {
+	UserID   string
 	Username string
 	Score    int
 	JoinedAt time.Time
 	LastAC   *time.Time
 }
 
-// コンテストのランキングを取得する (スコア降順、同点は参加日時の昇順)
+// SQLiteの日時文字列を安全に time.Time へパースする共通ヘルパー
+func parseSQLiteTime(raw string) (time.Time, bool) {
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// コンテストのランキングを取得する (スコア降順、同点は最終初AC時刻の昇順)
 func getContestRankingDB(contestID string) ([]ContestParticipant, error) {
 	query := `
 		SELECT 
+			cp.user_id,
 			u.username, 
 			cp.score, 
 			cp.joined_at,
@@ -223,25 +243,13 @@ func getContestRankingDB(contestID string) ([]ContestParticipant, error) {
 		var p ContestParticipant
 		var lastACStr *string
 
-		if err := rows.Scan(&p.Username, &p.Score, &p.JoinedAt, &lastACStr); err != nil {
+		if err := rows.Scan(&p.UserID, &p.Username, &p.Score, &p.JoinedAt, &lastACStr); err != nil {
 			return nil, err
 		}
 
 		if lastACStr != nil {
-			// SQLiteドライバーが生成する可能性のある複数のフォーマットに対応
-			layouts := []string{
-				time.RFC3339Nano,
-				time.RFC3339,
-				"2006-01-02 15:04:05.999999999-07:00",
-				"2006-01-02 15:04:05-07:00",
-				"2006-01-02 15:04:05.999999999",
-				"2006-01-02 15:04:05",
-			}
-			for _, layout := range layouts {
-				if parsedTime, err := time.Parse(layout, *lastACStr); err == nil {
-					p.LastAC = &parsedTime
-					break
-				}
+			if parsedTime, ok := parseSQLiteTime(*lastACStr); ok {
+				p.LastAC = &parsedTime
 			}
 		}
 
@@ -376,4 +384,53 @@ func setContestRankingFinalized(contestID string, finalized bool) error {
 	}
 	_, err := db.Exec("UPDATE contests SET ranking_finalized = ? WHERE id = ?", val, contestID)
 	return err
+}
+
+type ContestACRecord struct {
+	ProblemID string
+	Score     int
+	ACTime    time.Time
+}
+
+// 指定コンテストの全AC記録を userID -> problemID -> ContestACRecord のマップで返す
+func getContestACRecordsDB(contestID string) (map[string]map[string]ContestACRecord, error) {
+	query := `
+		SELECT 
+			ar.user_id,
+			ar.problem_id,
+			COALESCE(p.score, 100) as score,
+			ar.ac_time
+		FROM ac_records ar
+		LEFT JOIN problems p ON ar.problem_id = p.name
+		WHERE ar.contest_id = ?
+	`
+	rows, err := db.Query(query, contestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	records := make(map[string]map[string]ContestACRecord)
+	for rows.Next() {
+		var userID, problemID, acTimeStr string
+		var score int
+		if err := rows.Scan(&userID, &problemID, &score, &acTimeStr); err != nil {
+			return nil, err
+		}
+
+		acTime, ok := parseSQLiteTime(acTimeStr)
+		if !ok {
+			continue
+		}
+
+		if records[userID] == nil {
+			records[userID] = make(map[string]ContestACRecord)
+		}
+		records[userID][problemID] = ContestACRecord{
+			ProblemID: problemID,
+			Score:     score,
+			ACTime:    acTime,
+		}
+	}
+	return records, nil
 }

@@ -1012,6 +1012,7 @@ func handleExportWeb(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 		os.WriteFile(filepath.Join(webContestsRoot, "index.json"), indexBytes, os.ModePerm)
 	}
 
+	_ = setContestRankingFinalized(contestID, false)
 	if err := exportContestRankingToWeb(contestID); err != nil {
 		log.Printf("[WARN] [EXPORT] 初回ランキング出力に失敗 (%s): %v\n", contestID, err)
 	}
@@ -1022,11 +1023,17 @@ func handleExportWeb(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 	editEphemeral(s, i, successMsg)
 }
 
+type WebSolvedProblem struct {
+	Score  int    `json:"score"`
+	ACTime string `json:"ac_time"`
+}
+
 type WebRankingEntry struct {
-	Rank     int     `json:"rank"`
-	Username string  `json:"username"`
-	Score    int     `json:"score"`
-	LastAC   *string `json:"last_ac"` // 未ACの場合は null
+	Rank     int                         `json:"rank"`
+	Username string                      `json:"username"`
+	Score    int                         `json:"score"`
+	LastAC   *string                     `json:"last_ac"` // 未ACの場合は null
+	Solved   map[string]WebSolvedProblem `json:"solved"`  // problem_id -> AC情報
 }
 
 type WebContestRanking struct {
@@ -1035,11 +1042,16 @@ type WebContestRanking struct {
 	Rankings  []WebRankingEntry `json:"rankings"`
 }
 
-// DBからWeb出力用のランキング配列を生成する
+// DBからWeb出力用のランキング配列（問題別AC状況付き）を生成する
 func buildWebRankingEntries(contestID string) ([]WebRankingEntry, error) {
 	participants, err := getContestRankingDB(contestID)
 	if err != nil {
 		return nil, fmt.Errorf("ランキング取得失敗 (%s): %w", contestID, err)
+	}
+
+	acMap, err := getContestACRecordsDB(contestID)
+	if err != nil {
+		return nil, fmt.Errorf("AC記録取得失敗 (%s): %w", contestID, err)
 	}
 
 	entries := make([]WebRankingEntry, 0, len(participants))
@@ -1049,11 +1061,23 @@ func buildWebRankingEntries(contestID string) ([]WebRankingEntry, error) {
 			formatted := p.LastAC.Local().Format(time.RFC3339)
 			lastACStr = &formatted
 		}
+
+		solved := make(map[string]WebSolvedProblem)
+		if userACs, ok := acMap[p.UserID]; ok {
+			for probID, rec := range userACs {
+				solved[probID] = WebSolvedProblem{
+					Score:  rec.Score,
+					ACTime: rec.ACTime.Local().Format(time.RFC3339),
+				}
+			}
+		}
+
 		entries = append(entries, WebRankingEntry{
 			Rank:     idx + 1,
 			Username: p.Username,
 			Score:    p.Score,
 			LastAC:   lastACStr,
+			Solved:   solved,
 		})
 	}
 	return entries, nil
@@ -1072,6 +1096,15 @@ func readWebContestRanking(filePath string) (*WebContestRanking, error) {
 	return &payload, nil
 }
 
+func isRFC3339Equal(a, b string) bool {
+	if a == b {
+		return true
+	}
+	t1, err1 := time.Parse(time.RFC3339, a)
+	t2, err2 := time.Parse(time.RFC3339, b)
+	return err1 == nil && err2 == nil && t1.Equal(t2)
+}
+
 // 2つのランキング配列に齟齬がないか比較する (updated_at は比較対象外)
 func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 	if len(a) != len(b) {
@@ -1084,11 +1117,21 @@ func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 		if (a[i].LastAC == nil) != (b[i].LastAC == nil) {
 			return false
 		}
-		if a[i].LastAC != nil && b[i].LastAC != nil && *a[i].LastAC != *b[i].LastAC {
-			// オフセット表記の揺れ対策として RFC3339 時刻同値性も確認
-			t1, err1 := time.Parse(time.RFC3339, *a[i].LastAC)
-			t2, err2 := time.Parse(time.RFC3339, *b[i].LastAC)
-			if err1 != nil || err2 != nil || !t1.Equal(t2) {
+		if a[i].LastAC != nil && b[i].LastAC != nil && !isRFC3339Equal(*a[i].LastAC, *b[i].LastAC) {
+			return false
+		}
+
+		// 問題別AC情報 (solved) の比較
+		// 古いフォーマット (solved == nil) の場合も未出力とみなして再出力させる
+		if a[i].Solved == nil || b[i].Solved == nil {
+			return false
+		}
+		if len(a[i].Solved) != len(b[i].Solved) {
+			return false
+		}
+		for probID, sa := range a[i].Solved {
+			sb, ok := b[i].Solved[probID]
+			if !ok || sa.Score != sb.Score || !isRFC3339Equal(sa.ACTime, sb.ACTime) {
 				return false
 			}
 		}
@@ -1135,10 +1178,6 @@ func exportContestRankingToWeb(contestID string) error {
 }
 
 // Web公開済みの未確定コンテストを対象にランキングを更新する
-// ・開催中 / 開始前: 毎回最新ランキングを書き出す
-// ・終了済み (未確定): 既存 ranking.json との齟齬を確認し、一致していればそのまま確定。
-//
-//	齟齬があれば最新を書き出して再確認後に確定し、次回以降・再起動時は完全にスキップする。
 func exportAllPublishedRankingsToWeb() error {
 	targets, err := getUnfinalizedContests()
 	if err != nil {
@@ -1157,7 +1196,6 @@ func exportAllPublishedRankingsToWeb() error {
 
 	for _, c := range targets {
 		dstContestDir := filepath.Join(webContestsRoot, c.ID)
-		// /export_web で公開済みのディレクトリだけを対象にする
 		if info, err := os.Stat(dstContestDir); err != nil || !info.IsDir() {
 			continue
 		}
@@ -1168,7 +1206,6 @@ func exportAllPublishedRankingsToWeb() error {
 			continue
 		}
 
-		// 開催中または開始前のコンテストは通常通り定期更新する
 		if !now.After(c.EndTime) {
 			if err := writeWebContestRanking(c.ID, latestEntries); err != nil {
 				log.Printf("[ERROR] [EXPORT] コンテスト %s のランキング出力失敗: %v\n", c.ID, err)
@@ -1178,12 +1215,10 @@ func exportAllPublishedRankingsToWeb() error {
 			continue
 		}
 
-		// --- 終了済みコンテストの初回整合性チェック ---
 		rankingPath := filepath.Join(dstContestDir, "ranking.json")
 		existing, err := readWebContestRanking(rankingPath)
 
 		if err == nil && existing.ContestID == c.ID && isRankingEntriesEqual(existing.Rankings, latestEntries) {
-			// 齟齬なし: ファイル書き換えは不要。確定フラグを立てて次回以降・再起動時もスキップ
 			if err := setContestRankingFinalized(c.ID, true); err != nil {
 				log.Printf("[ERROR] [DB] コンテスト %s の確定フラグ更新失敗: %v\n", c.ID, err)
 				continue
@@ -1193,7 +1228,6 @@ func exportAllPublishedRankingsToWeb() error {
 			continue
 		}
 
-		// 齟齬あり (または未出力): 最新ランキングを書き出して再検証する
 		log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s のランキングに齟齬を検出（または未出力）。最終データを書き出します。\n", c.ID)
 		if err := writeWebContestRanking(c.ID, latestEntries); err != nil {
 			log.Printf("[ERROR] [EXPORT] 終了済みコンテスト %s の最終ランキング出力失敗: %v\n", c.ID, err)
@@ -1201,7 +1235,6 @@ func exportAllPublishedRankingsToWeb() error {
 		}
 		updatedCount++
 
-		// 書き出し直後の整合性チェック
 		verified, err := readWebContestRanking(rankingPath)
 		if err == nil && verified.ContestID == c.ID && isRankingEntriesEqual(verified.Rankings, latestEntries) {
 			if err := setContestRankingFinalized(c.ID, true); err != nil {
