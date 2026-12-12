@@ -1,16 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
-	"encoding/json"
-	"strconv"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -72,7 +72,7 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("エラー: コンテスト `%s` は存在しません。", contestID))
 		return
 	}
-	
+
 	if !isUserJoinedContest(contestID, user.ID) {
 		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("エラー: コンテスト `%s` に参加登録していません。先に `/join_contest` を実行してください。", contestID))
 		return
@@ -105,7 +105,9 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 	ext := filepath.Ext(attachment.Filename)
 	if _, ok := SupportedLanguages[ext]; !ok {
 		var exts []string
-		for k := range SupportedLanguages { exts = append(exts, k) }
+		for k := range SupportedLanguages {
+			exts = append(exts, k)
+		}
 		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("エラー: 許可されていないファイル形式です。対応言語: `%s`", strings.Join(exts, ", ")))
 		return
 	}
@@ -113,7 +115,7 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 	submitDir := filepath.Join("submissions", fmt.Sprintf("%s_%s", user.Username, user.ID), problemID)
 	os.MkdirAll(submitDir, os.ModePerm)
 	filePath := filepath.Join(submitDir, attachment.Filename)
-	
+
 	if err := downloadAttachment(attachment.URL, filePath); err != nil {
 		s.ChannelMessageSend(dmChannelID, "エラー: ファイルの保存に失敗しました。")
 		return
@@ -132,7 +134,7 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 	}
 
 	s.ChannelMessageSend(dmChannelID, fmt.Sprintf("✅ **%s** への提出を受け付けました！\n問題: `%s`\nファイル: `%s`\n現在ジャッジ中です...", contestID, problemID, attachment.Filename))
-	
+
 	JudgeQueue <- submissionData
 }
 
@@ -328,9 +330,15 @@ func handleCreateProblem(s *discordgo.Session, i *discordgo.InteractionCreate, u
 	}
 
 	// 欠けている値の自動補完
-	if pConfig.TimeLimit <= 0 { pConfig.TimeLimit = 2.0 }
-	if pConfig.MemoryLimit <= 0 { pConfig.MemoryLimit = 1024 }
-	if pConfig.Score <= 0 { pConfig.Score = 100 } // デフォルト100点
+	if pConfig.TimeLimit <= 0 {
+		pConfig.TimeLimit = 2.0
+	}
+	if pConfig.MemoryLimit <= 0 {
+		pConfig.MemoryLimit = 1024
+	}
+	if pConfig.Score <= 0 {
+		pConfig.Score = 100
+	} // デフォルト100点
 
 	// 補完された状態のコンフィグをファイルに書き出し直す
 	configBytes, _ := json.MarshalIndent(pConfig, "", "  ")
@@ -398,7 +406,7 @@ func handleProblems(s *discordgo.Session, i *discordgo.InteractionCreate, user *
 	for _, p := range problems {
 		dateStr := p.CreatedAt.Format("2006/01/02")
 		field := &discordgo.MessageEmbedField{
-			Name:   fmt.Sprintf("ID: `%s`", p.Name),
+			Name: fmt.Sprintf("ID: `%s`", p.Name),
 			// 一覧表示にも配点を表示
 			Value:  fmt.Sprintf("**%s** (配点: %d点)\n登録日: %s", p.Title, p.Score, dateStr),
 			Inline: false,
@@ -635,10 +643,10 @@ func handleUploadDoc(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 		os.MkdirAll(contestDir, os.ModePerm)
 		os.MkdirAll(filepath.Join(contestDir, "problems"), os.ModePerm)
 		moveFile(tempFilePath, filepath.Join(contestDir, "contest.md"))
-		
+
 		registerContestToDB(docID, docTitle, startTime, endTime)
-		
-		editEphemeral(s, i, fmt.Sprintf("🎉 **コンテストを新規作成しました！**\n\n**ID**: `%s`\n**タイトル**: %s\n**期間**: %s 〜 %s", 
+
+		editEphemeral(s, i, fmt.Sprintf("🎉 **コンテストを新規作成しました！**\n\n**ID**: `%s`\n**タイトル**: %s\n**期間**: %s 〜 %s",
 			docID, docTitle, startTime.Format("2006/01/02 15:04"), endTime.Format("15:04")))
 
 	case "problem":
@@ -656,13 +664,19 @@ func handleUploadDoc(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 		moveFile(tempFilePath, filepath.Join(problemDir, "statement.md"))
 
 		score := 100
-		if sVal, err := strconv.Atoi(meta["score"]); err == nil && sVal > 0 { score = sVal }
-		
+		if sVal, err := strconv.Atoi(meta["score"]); err == nil && sVal > 0 {
+			score = sVal
+		}
+
 		timeLimit := 2.0
-		if tVal, err := strconv.ParseFloat(meta["time_limit"], 64); err == nil && tVal > 0 { timeLimit = tVal }
-		
+		if tVal, err := strconv.ParseFloat(meta["time_limit"], 64); err == nil && tVal > 0 {
+			timeLimit = tVal
+		}
+
 		memoryLimit := 1024
-		if mVal, err := strconv.Atoi(meta["memory_limit"]); err == nil && mVal > 0 { memoryLimit = mVal }
+		if mVal, err := strconv.Atoi(meta["memory_limit"]); err == nil && mVal > 0 {
+			memoryLimit = mVal
+		}
 
 		configMap := map[string]interface{}{
 			"time_limit":   timeLimit,
@@ -769,7 +783,7 @@ func handleJoinContest(s *discordgo.Session, i *discordgo.InteractionCreate, use
 	}
 
 	log.Printf("[INFO] [CONTEST] %s さんがコンテスト %s に参加しました。\n", user.Username, contestID)
-	
+
 	// 参加成功時はみんなが見えるチャンネル全体に通知する
 	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
@@ -810,22 +824,28 @@ func handleContestRanking(s *discordgo.Session, i *discordgo.InteractionCreate, 
 	for idx, p := range participants {
 		rank := idx + 1
 		medal := "🏅"
-		if rank == 1 { medal = "🥇" } else if rank == 2 { medal = "🥈" } else if rank == 3 { medal = "🥉" }
-		
+		if rank == 1 {
+			medal = "🥇"
+		} else if rank == 2 {
+			medal = "🥈"
+		} else if rank == 3 {
+			medal = "🥉"
+		}
+
 		// 最後にスコアが変動した時刻を表示 (未提出の場合は --:--)
 		timeStr := "--:--"
 		if p.LastAC != nil {
 			timeStr = p.LastAC.Local().Format("15:04:05")
 		}
-		
+
 		rankText += fmt.Sprintf("%s **%d位**: %s `Score: %d` (🕒 %s)\n", medal, rank, p.Username, p.Score, timeStr)
-		
+
 		if rank >= 30 {
 			rankText += "\n... (以降省略)"
 			break
 		}
 	}
-	
+
 	embed.Description += rankText
 
 	// ランキングは公開メッセージとして誰でも見れるように送信
@@ -858,50 +878,142 @@ func handleExportWeb(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 		return
 	}
 
-	// 💡 フロントエンド(Vite)の public フォルダに出力する設計
+	// JSON出力用の構造体定義
+	type WebProblemMeta struct {
+		ID          string  `json:"id"`
+		Title       string  `json:"title"`
+		Score       int     `json:"score"`
+		TimeLimit   float64 `json:"time_limit"`
+		MemoryLimit int     `json:"memory_limit"`
+	}
+	type WebContestMeta struct {
+		ID        string           `json:"id"`
+		Title     string           `json:"title"`
+		StartTime string           `json:"start_time"`
+		EndTime   string           `json:"end_time"`
+		Problems  []WebProblemMeta `json:"problems"`
+	}
+
 	srcContestDir := filepath.Join("contests", contestID)
-	dstContestDir := filepath.Join("..", "frontend", "public", "contests", contestID)
+	webContestsRoot := filepath.Join("..", "frontend", "public", "contests")
+	dstContestDir := filepath.Join(webContestsRoot, contestID)
 
 	if _, err := os.Stat(srcContestDir); os.IsNotExist(err) {
 		editEphemeral(s, i, fmt.Sprintf("❌ エラー: エクスポートするコンテストフォルダ `%s` が見つかりません。", srcContestDir))
 		return
 	}
 
-	// Web用のコンテストフォルダの作成
 	os.MkdirAll(dstContestDir, os.ModePerm)
 
-	// 1. contest.md の安全なコピー
+	// 1. contest.md のコピーとメタデータ取得
+	contestTitle := contestID
 	srcContestMD := filepath.Join(srcContestDir, "contest.md")
 	if _, err := os.Stat(srcContestMD); err == nil {
 		copyFile(srcContestMD, filepath.Join(dstContestDir, "contest.md"))
-	}
-
-	// 2. problems フォルダの走査
-	srcProblemsDir := filepath.Join(srcContestDir, "problems")
-	dstProblemsDir := filepath.Join(dstContestDir, "problems")
-
-	pEntries, err := os.ReadDir(srcProblemsDir)
-	probCount := 0
-	if err == nil {
-		for _, pEntry := range pEntries {
-			if !pEntry.IsDir() { continue }
-			
-			problemID := pEntry.Name()
-			srcProb := filepath.Join(srcProblemsDir, problemID)
-			dstProb := filepath.Join(dstProblemsDir, problemID)
-			
-			os.MkdirAll(dstProb, os.ModePerm)
-
-			// ⚠️ 厳重注意ポイント
-			// テストケース(in/out)は機密情報なので絶対にコピーしない！
-			copyFile(filepath.Join(srcProb, "statement.md"), filepath.Join(dstProb, "statement.md"))
-			copyFile(filepath.Join(srcProb, "config.json"), filepath.Join(dstProb, "config.json"))
-			probCount++
+		if meta, err := parseFrontmatter(srcContestMD); err == nil && meta["title"] != "" {
+			contestTitle = meta["title"]
 		}
 	}
 
-	log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) をWeb用にエクスポートしました。\n", contestID, probCount)
-	
-	successMsg := fmt.Sprintf("✅ **Web向けエクスポート完了！**\n\nコンテスト **`%s`** と内包される **%d問** のデータを抽出しました。\n\n📂 **出力先**: `%s`\n※不要なテストケース(`in`/`out`)は自動で除外されています。\n※Viteの `public` フォルダに配置したため、フロント側からは `fetch('/contests/%s/...')` で直接読み込めます！", contestID, probCount, filepath.Join("..", "frontend", "public", "contests"), contestID)
+	startStr, endStr := "", ""
+	if st, et, err := getContestTimes(contestID); err == nil {
+		startStr = st.Format(time.RFC3339)
+		endStr = et.Format(time.RFC3339)
+	}
+
+	// 2. problems フォルダの走査とコピー (in/out は絶対にコピーしない)
+	srcProblemsDir := filepath.Join(srcContestDir, "problems")
+	dstProblemsDir := filepath.Join(dstContestDir, "problems")
+	problemsMeta := make([]WebProblemMeta, 0)
+
+	pEntries, err := os.ReadDir(srcProblemsDir)
+	if err == nil {
+		for _, pEntry := range pEntries {
+			if !pEntry.IsDir() {
+				continue
+			}
+
+			problemID := pEntry.Name()
+			srcProb := filepath.Join(srcProblemsDir, problemID)
+			dstProb := filepath.Join(dstProblemsDir, problemID)
+
+			os.MkdirAll(dstProb, os.ModePerm)
+
+			srcStmt := filepath.Join(srcProb, "statement.md")
+			srcCfg := filepath.Join(srcProb, "config.json")
+
+			copyFile(srcStmt, filepath.Join(dstProb, "statement.md"))
+			copyFile(srcCfg, filepath.Join(dstProb, "config.json"))
+
+			// 問題タイトルをフロントマターから取得 (無ければ問題IDを使用)
+			probTitle := problemID
+			if pMeta, err := parseFrontmatter(srcStmt); err == nil && pMeta["title"] != "" {
+				probTitle = pMeta["title"]
+			}
+
+			// config.json から制限値・配点を取得
+			var cfg struct {
+				TimeLimit   float64 `json:"time_limit"`
+				MemoryLimit int     `json:"memory_limit"`
+				Score       int     `json:"score"`
+			}
+			if cfgBytes, err := os.ReadFile(srcCfg); err == nil {
+				json.Unmarshal(cfgBytes, &cfg)
+			}
+			if cfg.TimeLimit <= 0 {
+				cfg.TimeLimit = 2.0
+			}
+			if cfg.MemoryLimit <= 0 {
+				cfg.MemoryLimit = 1024
+			}
+			if cfg.Score <= 0 {
+				cfg.Score = 100
+			}
+
+			problemsMeta = append(problemsMeta, WebProblemMeta{
+				ID:          problemID,
+				Title:       probTitle,
+				Score:       cfg.Score,
+				TimeLimit:   cfg.TimeLimit,
+				MemoryLimit: cfg.MemoryLimit,
+			})
+		}
+	}
+
+	// 3. コンテスト個別の meta.json を出力
+	contestMeta := WebContestMeta{
+		ID:        contestID,
+		Title:     contestTitle,
+		StartTime: startStr,
+		EndTime:   endStr,
+		Problems:  problemsMeta,
+	}
+	if metaBytes, err := json.MarshalIndent(contestMeta, "", "  "); err == nil {
+		os.WriteFile(filepath.Join(dstContestDir, "meta.json"), metaBytes, os.ModePerm)
+	}
+
+	// 4. public/contests/ 内の全 meta.json を集約して index.json を再生成
+	allContests := make([]WebContestMeta, 0)
+	if rootEntries, err := os.ReadDir(webContestsRoot); err == nil {
+		for _, re := range rootEntries {
+			if !re.IsDir() {
+				continue
+			}
+			mPath := filepath.Join(webContestsRoot, re.Name(), "meta.json")
+			if b, err := os.ReadFile(mPath); err == nil {
+				var cm WebContestMeta
+				if json.Unmarshal(b, &cm) == nil {
+					allContests = append(allContests, cm)
+				}
+			}
+		}
+	}
+	if indexBytes, err := json.MarshalIndent(allContests, "", "  "); err == nil {
+		os.WriteFile(filepath.Join(webContestsRoot, "index.json"), indexBytes, os.ModePerm)
+	}
+
+	log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
+
+	successMsg := fmt.Sprintf("✅ **Web向けエクスポート完了！**\n\nコンテスト **`%s`** と内包される **%d問** のデータを抽出しました。\n`meta.json` および `index.json` も更新済みです。", contestID, len(problemsMeta))
 	editEphemeral(s, i, successMsg)
 }
