@@ -88,9 +88,17 @@ export default function ContestDetail() {
 
   return (
     <Container maxWidth="lg">
-      <Box sx={{ mb: 2 }}>
+      <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Button component={Link} to="/" variant="text" size="small">
           ← ホームへ戻る
+        </Button>
+        <Button
+          component={Link}
+          to={`/contests/${contestId}/ranking`}
+          variant="outlined"
+          color="primary"
+        >
+          🏆 順位表を見る
         </Button>
       </Box>
 
