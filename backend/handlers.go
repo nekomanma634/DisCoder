@@ -212,6 +212,7 @@ func handleRegister(s *discordgo.Session, i *discordgo.InteractionCreate, user *
 		respondEphemeral(s, i, "登録中にエラーが発生しました。")
 		return
 	}
+	_ = updateUserDiscordProfile(user.ID, username, getDiscordDisplayName(user), user.AvatarURL("256"))
 
 	go syncDiscordRole(s, i.GuildID, user.ID, role)
 
@@ -1248,4 +1249,22 @@ func exportAllPublishedRankingsToWeb() error {
 
 	log.Printf("[INFO] [EXPORT] ランキング同期完了 (更新: %d件, 終了確定: %d件)\n", updatedCount, finalizedCount)
 	return nil
+}
+
+func handleRecalcRatings(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User) {
+	respondEphemeral(s, i, "⏳ Discordプロフィール同期・レーティング再計算・Web出力を実行しています...")
+
+	role, isReg, err := getUserRole(user.ID)
+	if err != nil || !isReg || (role != "admin" && role != "staff") {
+		editEphemeral(s, i, "⛔ 権限がありません。このコマンドは Admin または Staff 専用です。")
+		return
+	}
+
+	if err := syncRatingsAndExportUsers(s); err != nil {
+		log.Printf("[ERROR] [RATING] レーティング再計算・出力に失敗: %v\n", err)
+		editEphemeral(s, i, fmt.Sprintf("❌ エラー: 処理に失敗しました (%v)", err))
+		return
+	}
+
+	editEphemeral(s, i, "✅ **レーティング再計算とユーザーデータのWeb出力が完了しました！**\n📂 出力先: `../frontend/public/users/` (`index.json` および各ユーザーの `{discord_id}.json`)")
 }

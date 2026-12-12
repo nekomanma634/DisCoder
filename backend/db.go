@@ -82,6 +82,27 @@ func initDB() {
 		log.Fatal("AC記録テーブルの作成に失敗しました:", err)
 	}
 
+	createRatingHistoryTableSQL := `CREATE TABLE IF NOT EXISTS rating_history (
+		contest_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		rank INTEGER NOT NULL,
+		participants_count INTEGER NOT NULL,
+		score INTEGER NOT NULL,
+		performance INTEGER NOT NULL,
+		old_rating INTEGER NOT NULL,
+		new_rating INTEGER NOT NULL,
+		inner_rating REAL NOT NULL,
+		rated_at DATETIME NOT NULL,
+		PRIMARY KEY (contest_id, user_id)
+	);`
+	if _, err := db.Exec(createRatingHistoryTableSQL); err != nil {
+		log.Fatal("レーティング履歴テーブルの作成に失敗しました:", err)
+	}
+
+	if err := ensureRatingColumns(); err != nil {
+		log.Fatal("レーティング用カラムのマイグレーションに失敗しました:", err)
+	}
+
 	log.Println("データベース (SQLite) の初期化が完了しました。")
 }
 
@@ -433,4 +454,232 @@ func getContestACRecordsDB(contestID string) (map[string]map[string]ContestACRec
 		}
 	}
 	return records, nil
+}
+
+func hasColumn(tableName, colName string) (bool, error) {
+	rows, err := db.Query("PRAGMA table_info(" + tableName + ")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dfltValue sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk); err != nil {
+			return false, err
+		}
+		if name == colName {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func addColumnIfMissing(tableName, colName, alterSQL string) error {
+	exists, err := hasColumn(tableName, colName)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if _, err := db.Exec(alterSQL); err != nil {
+			return err
+		}
+		log.Printf("[DB] %s テーブルに %s カラムを追加しました。\n", tableName, colName)
+	}
+	return nil
+}
+
+func ensureRatingColumns() error {
+	migrations := []struct {
+		table string
+		col   string
+		sql   string
+	}{
+		{"users", "display_name", "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"},
+		{"users", "avatar_url", "ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"},
+		{"users", "rating", "ALTER TABLE users ADD COLUMN rating INTEGER NOT NULL DEFAULT 0"},
+		{"users", "inner_rating", "ALTER TABLE users ADD COLUMN inner_rating REAL NOT NULL DEFAULT 800.0"},
+		{"users", "max_rating", "ALTER TABLE users ADD COLUMN max_rating INTEGER NOT NULL DEFAULT 0"},
+		{"users", "rated_matches", "ALTER TABLE users ADD COLUMN rated_matches INTEGER NOT NULL DEFAULT 0"},
+		{"contests", "rating_calculated", "ALTER TABLE contests ADD COLUMN rating_calculated INTEGER NOT NULL DEFAULT 0"},
+	}
+
+	for _, m := range migrations {
+		if err := addColumnIfMissing(m.table, m.col, m.sql); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Discordの表示名・ユーザー名・アイコンURLをDBへ反映する
+func updateUserDiscordProfile(discordID, username, displayName, avatarURL string) error {
+	_, err := db.Exec(
+		`UPDATE users SET username = ?, display_name = ?, avatar_url = ? WHERE discord_id = ?`,
+		username, displayName, avatarURL, discordID,
+	)
+	return err
+}
+
+type UserProfileRecord struct {
+	DiscordID    string
+	Username     string
+	DisplayName  string
+	AvatarURL    string
+	Role         string
+	Rating       int
+	InnerRating  float64
+	MaxRating    int
+	RatedMatches int
+	RegisteredAt time.Time
+}
+
+func getAllUsersFromDB() ([]UserProfileRecord, error) {
+	rows, err := db.Query(`
+		SELECT discord_id, username, display_name, avatar_url, role, rating, inner_rating, max_rating, rated_matches, registered_at
+		FROM users
+		ORDER BY rating DESC, max_rating DESC, registered_at ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []UserProfileRecord
+	for rows.Next() {
+		var u UserProfileRecord
+		if err := rows.Scan(
+			&u.DiscordID, &u.Username, &u.DisplayName, &u.AvatarURL,
+			&u.Role, &u.Rating, &u.InnerRating, &u.MaxRating, &u.RatedMatches, &u.RegisteredAt,
+		); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, nil
+}
+
+type ContestBasicInfo struct {
+	ID        string
+	Title     string
+	StartTime time.Time
+	EndTime   time.Time
+}
+
+// 終了済みコンテストを終了時刻の古い順に全件取得する（レーティング時系列再計算用）
+func getFinishedContestsChronological() ([]ContestBasicInfo, error) {
+	rows, err := db.Query(`
+		SELECT id, title, start_time, end_time
+		FROM contests
+		ORDER BY end_time ASC, start_time ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	now := time.Now()
+	var list []ContestBasicInfo
+	for rows.Next() {
+		var c ContestBasicInfo
+		if err := rows.Scan(&c.ID, &c.Title, &c.StartTime, &c.EndTime); err != nil {
+			return nil, err
+		}
+		if now.After(c.EndTime) {
+			list = append(list, c)
+		}
+	}
+	return list, nil
+}
+
+// 終了済みかつ未レート計算のコンテストが存在するか確認する
+func hasUnratedFinishedContests() (bool, error) {
+	rows, err := db.Query(`SELECT end_time FROM contests WHERE rating_calculated = 0`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	now := time.Now()
+	for rows.Next() {
+		var endTime time.Time
+		if err := rows.Scan(&endTime); err != nil {
+			return false, err
+		}
+		if now.After(endTime) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ユーザーごとの累計AC問題数を取得する
+func getUserTotalACCounts() (map[string]int, error) {
+	rows, err := db.Query(`SELECT user_id, COUNT(*) FROM ac_records GROUP BY user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	counts := make(map[string]int)
+	for rows.Next() {
+		var userID string
+		var cnt int
+		if err := rows.Scan(&userID, &cnt); err != nil {
+			return nil, err
+		}
+		counts[userID] = cnt
+	}
+	return counts, nil
+}
+
+type RatingHistoryRecord struct {
+	ContestID         string
+	ContestTitle      string
+	Rank              int
+	ParticipantsCount int
+	Score             int
+	Performance       int
+	OldRating         int
+	NewRating         int
+	RatedAt           time.Time
+}
+
+func getUserRatingHistory(userID string) ([]RatingHistoryRecord, error) {
+	rows, err := db.Query(`
+		SELECT 
+			rh.contest_id,
+			COALESCE(c.title, rh.contest_id),
+			rh.rank,
+			rh.participants_count,
+			rh.score,
+			rh.performance,
+			rh.old_rating,
+			rh.new_rating,
+			rh.rated_at
+		FROM rating_history rh
+		LEFT JOIN contests c ON rh.contest_id = c.id
+		WHERE rh.user_id = ?
+		ORDER BY rh.rated_at ASC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var history []RatingHistoryRecord
+	for rows.Next() {
+		var h RatingHistoryRecord
+		if err := rows.Scan(
+			&h.ContestID, &h.ContestTitle, &h.Rank, &h.ParticipantsCount,
+			&h.Score, &h.Performance, &h.OldRating, &h.NewRating, &h.RatedAt,
+		); err != nil {
+			return nil, err
+		}
+		history = append(history, h)
+	}
+	return history, nil
 }

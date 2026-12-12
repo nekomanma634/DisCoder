@@ -289,11 +289,30 @@ func initScheduler(dg *discordgo.Session) {
 	appScheduler = NewScheduler(dg)
 
 	if interval, enabled := parseRankingUpdateInterval(); enabled {
-		// runImmediately=true のため、Bot起動直後にも1回最新化して以降 interval ごとに自動更新する
 		_ = appScheduler.AddInterval("export_rankings", interval, true, func(ctx context.Context, s *discordgo.Session) error {
-			return exportAllPublishedRankingsToWeb()
+			if err := exportAllPublishedRankingsToWeb(); err != nil {
+				log.Printf("[ERROR] [EXPORT] ランキング自動出力エラー: %v\n", err)
+			}
+
+			// 終了済みかつ未計算のコンテストがあれば自動でレート再計算＆ユーザー出力を実行
+			needCalc, err := hasUnratedFinishedContests()
+			if err != nil {
+				return err
+			}
+			if needCalc {
+				return syncRatingsAndExportUsers(s)
+			}
+			return nil
 		})
 	} else {
 		log.Println("[SCHEDULER] RANKING_UPDATE_INTERVAL が無効設定のため、ランキング自動出力をスキップしました。")
 	}
+
+	// 起動時に未出力ならユーザーJSONを初期化し、以降は6時間ごとにDiscordアイコン・表示名を最新化
+	_ = appScheduler.AddInterval("sync_user_profiles", 6*time.Hour, true, func(ctx context.Context, s *discordgo.Session) error {
+		if err := syncAllUserProfilesFromDiscord(s); err != nil {
+			log.Printf("[WARN] [PROFILE] 定期プロフィール同期エラー: %v\n", err)
+		}
+		return exportUsersToWeb()
+	})
 }
