@@ -4,6 +4,7 @@ import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import ContestDetail from './pages/ContestDetail'; // 追加
 import ProblemDetail from './pages/ProblemDetail'; // 追加
+import ContestList from './pages/ContestList';
 
 const theme = createTheme({
   palette: {
@@ -27,6 +28,8 @@ function App() {
           <Box component="main" sx={{ flexGrow: 1, py: 4 }}>
             <Routes>
               <Route path="/" element={<Home />} />
+              {/* コンテスト一覧ページ */}
+              <Route path="/contests" element={<ContestList />} />
               {/* コンテストページ */}
               <Route path="/contests/:contestId" element={<ContestDetail />} />
               {/* 問題ページ */}
