@@ -2,9 +2,10 @@ import { HashRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider, createTheme, CssBaseline, Box } from '@mui/material';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
-import ContestDetail from './pages/ContestDetail'; // 追加
-import ProblemDetail from './pages/ProblemDetail'; // 追加
+import ContestDetail from './pages/ContestDetail';
+import ProblemDetail from './pages/ProblemDetail';
 import ContestList from './pages/ContestList';
+import ContestRanking from './pages/ContestRanking';
 
 const theme = createTheme({
   palette: {
@@ -28,6 +29,10 @@ function App() {
           <Box component="main" sx={{ flexGrow: 1, py: 4 }}>
             <Routes>
               <Route path="/" element={<Home />} />
+              
+              {/* <Route path="/ranking" element={<ContestRanking />} /> このurlはユーザランキングに使う */}
+              {/* コンテストごとのランキングページ*/}
+              <Route path="/contests/:contestId/ranking" element={<ContestRanking />} />
               {/* コンテスト一覧ページ */}
               <Route path="/contests" element={<ContestList />} />
               {/* コンテストページ */}
