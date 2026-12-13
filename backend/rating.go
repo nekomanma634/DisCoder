@@ -377,11 +377,11 @@ func applyContestRatingToStates(c ContestBasicInfo, states map[string]*userRatin
 
 		relPerf := calcRelativePerformance(innerRatings, effRanks[idx])
 		var perf float64
-		if len(problems) > 0 {
+		if getContestType(c.ID) == "heuristic" || len(problems) == 0 {
+			perf = relPerf
+		} else {
 			probPerf := calcProblemPerformance(problems, acMap[p.UserID])
 			perf = wRel*relPerf + (1.0-wRel)*probPerf
-		} else {
-			perf = relPerf
 		}
 		perf = clampFloat(perf, -400.0, 3600.0)
 

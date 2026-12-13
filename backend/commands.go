@@ -79,7 +79,7 @@ func registerCommands(dg *discordgo.Session) {
 		// --- 運営 (Staff / Admin) 向け ---
 		{
 			Name:        "create_problem",
-			Description: "【Admin/Staff専用】新しい問題を作成・登録します",
+			Description: "【Admin/Staff専用】新しい問題（アルゴリズム）を作成・登録します",
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type:        discordgo.ApplicationCommandOptionString,
@@ -109,6 +109,59 @@ func registerCommands(dg *discordgo.Session) {
 					Type:        discordgo.ApplicationCommandOptionAttachment,
 					Name:        "config",
 					Description: "問題の設定ファイル (.json形式 / 時間・メモリ制限・配点)",
+					Required:    false,
+				},
+			},
+		},
+		{
+			Name:        "create_heuristic_problem",
+			Description: "【Admin/Staff専用】ヒューリスティック問題（Scorer付き）を作成・登録します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "name",
+					Description: "問題ID (半角英数字・アンダースコア。例: dhc001_a)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "title",
+					Description: "問題の表示名 (例: 経路最適化)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "statement",
+					Description: "問題文ファイル (.md)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "testcases",
+					Description: "入力テストケース (.zip形式。中に .in または .txt を含める)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "scorer",
+					Description: "スコア計算プログラム (.py / .cpp / .go / .rs 等。引数: <in> <out>)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "score_mode",
+					Description: "スコアの集計方式",
+					Required:    true,
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{Name: "絶対スコア（大きいほど高得点・合算）", Value: "absolute_max"},
+						{Name: "相対スコア（AHC方式・大きいほど高得点）", Value: "relative_max"},
+						{Name: "相対スコア（AHC方式・小さいほど高得点）", Value: "relative_min"},
+					},
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "config",
+					Description: "追加設定 (.json形式 / time_limit, memory_limit, relative_scale, partial_scoring)",
 					Required:    false,
 				},
 			},
@@ -144,6 +197,16 @@ func registerCommands(dg *discordgo.Session) {
 					Name:        "file",
 					Description: "メタデータを含むMarkdownファイル (.md)",
 					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "type",
+					Description: "コンテスト種別フラグ（省略時はMD内メタデータ、未記載なら algorithm）",
+					Required:    false,
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{Name: "アルゴリズム (通常)", Value: "algorithm"},
+						{Name: "ヒューリスティック (AHC形式)", Value: "heuristic"},
+					},
 				},
 			},
 		},
@@ -226,7 +289,6 @@ func registerCommands(dg *discordgo.Session) {
 		},
 	}
 
-	// 旧コマンド・削除済みコマンドを Discord 側からも自動削除するため一括上書きする
 	if _, err := dg.ApplicationCommandBulkOverwrite(dg.State.User.ID, "", commands); err != nil {
 		log.Panicf("スラッシュコマンドの一括登録に失敗しました: %v", err)
 	}
@@ -257,7 +319,6 @@ func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	}(user)
 
 	switch data.Name {
-	// 一般参加者向け
 	case "register":
 		handleRegister(s, i, user, data)
 	case "profile":
@@ -268,10 +329,10 @@ func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		handleSubmit(s, i, user, dmChannel.ID, data)
 	case "contest_ranking":
 		handleContestRanking(s, i, user, data)
-
-	// 運営・管理者向け
 	case "create_problem":
 		handleCreateProblem(s, i, user, data)
+	case "create_heuristic_problem":
+		handleCreateHeuristicProblem(s, i, user, data)
 	case "list_problems":
 		handleProblems(s, i, user)
 	case "add_problem":
