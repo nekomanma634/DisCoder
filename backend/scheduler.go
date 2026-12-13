@@ -306,4 +306,10 @@ func initScheduler(dg *discordgo.Session) {
 		}
 		return exportUsersToWeb()
 	})
+
+	if getAnnouncementChannelID() != "" {
+		_ = appScheduler.AddInterval("sync_announcements", 10*time.Minute, true, func(ctx context.Context, s *discordgo.Session) error {
+			return syncAnnouncementsFromDiscord(s)
+		})
+	}
 }

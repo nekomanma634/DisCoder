@@ -47,6 +47,14 @@ func main() {
 
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent | discordgo.IntentsDirectMessages | discordgo.IntentsGuildMembers
 
+	// メッセージ本文を読み取るための Intent を追加
+	dg.Identify.Intents |= discordgo.IntentGuildMessages | discordgo.IntentMessageContent
+
+	// アナウンスチャンネルの投稿・編集・削除をリアルタイム同期
+	dg.AddHandler(handleAnnouncementMessageCreate)
+	dg.AddHandler(handleAnnouncementMessageUpdate)
+	dg.AddHandler(handleAnnouncementMessageDelete)
+
 	if err := dg.Open(); err != nil {
 		log.Fatal("Discordへの接続に失敗しました:", err)
 	}
