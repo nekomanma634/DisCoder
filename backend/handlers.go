@@ -989,25 +989,30 @@ func handleExportWeb(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 }
 
 type WebSolvedProblem struct {
-	Score     int    `json:"score"`
-	ACTime    string `json:"ac_time"`
-	IsUpsolve bool   `json:"is_upsolve"`
+	Score           int                `json:"score"`
+	RawScore        *float64           `json:"raw_score,omitempty"`
+	SubmissionCount int                `json:"submission_count,omitempty"`
+	CaseScores      map[string]float64 `json:"case_scores,omitempty"`
+	ACTime          string             `json:"ac_time"`
+	IsUpsolve       bool               `json:"is_upsolve"`
 }
 
 type WebRankingEntry struct {
 	Rank           int                         `json:"rank"`
 	Username       string                      `json:"username"`
 	Score          int                         `json:"score"`
-	LastAC         *string                     `json:"last_ac"` // 未ACの場合は null
+	LastAC         *string                     `json:"last_ac"`
 	JoinedAfterEnd bool                        `json:"joined_after_end,omitempty"`
-	Solved         map[string]WebSolvedProblem `json:"solved"` // problem_id -> AC情報
+	Solved         map[string]WebSolvedProblem `json:"solved"`
 }
 
 type WebContestRanking struct {
 	ContestID       string            `json:"contest_id"`
+	ContestType     string            `json:"contest_type"`
+	ScoreMode       string            `json:"score_mode,omitempty"`
 	UpdatedAt       string            `json:"updated_at"`
-	Rankings        []WebRankingEntry `json:"rankings"`         // コンテスト時間内（本番）
-	UpsolveRankings []WebRankingEntry `json:"upsolve_rankings"` // 終了後（Upsolve含む）
+	Rankings        []WebRankingEntry `json:"rankings"`
+	UpsolveRankings []WebRankingEntry `json:"upsolve_rankings"`
 }
 
 // DBからWeb出力用のランキング配列（問題別AC状況付き）を生成する
@@ -1034,9 +1039,12 @@ func buildWebRankingEntries(contestID string, includeUpsolve bool) ([]WebRanking
 		if userACs, ok := acMap[p.UserID]; ok {
 			for probID, rec := range userACs {
 				solved[probID] = WebSolvedProblem{
-					Score:     rec.Score,
-					ACTime:    rec.ACTime.Local().Format(time.RFC3339),
-					IsUpsolve: rec.IsUpsolve,
+					Score:           rec.Score,
+					RawScore:        rec.RawScore,
+					SubmissionCount: rec.SubmissionCount,
+					CaseScores:      rec.CaseScores,
+					ACTime:          rec.ACTime.Local().Format(time.RFC3339),
+					IsUpsolve:       rec.IsUpsolve,
 				}
 			}
 		}
@@ -1075,6 +1083,16 @@ func isRFC3339Equal(a, b string) bool {
 	return err1 == nil && err2 == nil && t1.Equal(t2)
 }
 
+func isFloatPtrEqual(a, b *float64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
 // 2つのランキング配列に齟齬がないか比較する (updated_at は比較対象外)
 func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 	if a == nil || b == nil || len(a) != len(b) {
@@ -1098,7 +1116,12 @@ func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 		}
 		for probID, sa := range a[i].Solved {
 			sb, ok := b[i].Solved[probID]
-			if !ok || sa.Score != sb.Score || sa.IsUpsolve != sb.IsUpsolve || !isRFC3339Equal(sa.ACTime, sb.ACTime) {
+			if !ok ||
+				sa.Score != sb.Score ||
+				sa.SubmissionCount != sb.SubmissionCount ||
+				!isFloatPtrEqual(sa.RawScore, sb.RawScore) ||
+				sa.IsUpsolve != sb.IsUpsolve ||
+				!isRFC3339Equal(sa.ACTime, sb.ACTime) {
 				return false
 			}
 		}
@@ -1108,8 +1131,16 @@ func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 
 // ランキング配列を ranking.json へ原子的に書き出す
 func writeWebContestRanking(contestID string, official, upsolve []WebRankingEntry) error {
+	cType := getContestType(contestID)
+	scoreMode := ""
+	if cType == "heuristic" {
+		scoreMode = getHeuristicContestScoreMode(contestID)
+	}
+
 	payload := WebContestRanking{
 		ContestID:       contestID,
+		ContestType:     cType,
+		ScoreMode:       scoreMode,
 		UpdatedAt:       time.Now().Local().Format(time.RFC3339),
 		Rankings:        official,
 		UpsolveRankings: upsolve,
@@ -1192,11 +1223,13 @@ func exportAllPublishedRankingsToWeb() error {
 			continue
 		}
 
+		cType := getContestType(c.ID)
 		rankingPath := filepath.Join(dstContestDir, "ranking.json")
 		existing, err := readWebContestRanking(rankingPath)
 
 		if err == nil &&
 			existing.ContestID == c.ID &&
+			existing.ContestType == cType &&
 			isRankingEntriesEqual(existing.Rankings, officialEntries) &&
 			isRankingEntriesEqual(existing.UpsolveRankings, upsolveEntries) {
 			if err := setContestRankingFinalized(c.ID, true); err != nil {
@@ -1218,6 +1251,7 @@ func exportAllPublishedRankingsToWeb() error {
 		verified, err := readWebContestRanking(rankingPath)
 		if err == nil &&
 			verified.ContestID == c.ID &&
+			verified.ContestType == cType &&
 			isRankingEntriesEqual(verified.Rankings, officialEntries) &&
 			isRankingEntriesEqual(verified.UpsolveRankings, upsolveEntries) {
 			if err := setContestRankingFinalized(c.ID, true); err != nil {

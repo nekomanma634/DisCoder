@@ -284,6 +284,23 @@ type heuristicAggregated struct {
 	acRecords    map[string]map[string]ContestACRecord
 }
 
+func getHeuristicContestScoreMode(contestID string) string {
+	ensureHeuristicDB()
+	problemsDir := filepath.Join("contests", contestID, "problems")
+	entries, err := os.ReadDir(problemsDir)
+	if err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				cfg := loadProblemHeuristicConfig(contestID, e.Name())
+				if cfg.ScoreMode != "" {
+					return cfg.ScoreMode
+				}
+			}
+		}
+	}
+	return "absolute_max"
+}
+
 func computeHeuristicStandings(contestID string, includeUpsolve bool) (*heuristicAggregated, error) {
 	ensureHeuristicDB()
 
@@ -338,6 +355,7 @@ func computeHeuristicStandings(contestID string, includeUpsolve bool) (*heuristi
 	}
 
 	chosen := make(map[string]map[string]subSnap)
+	subCounts := make(map[string]map[string]int)
 	probConfigs := make(map[string]HeuristicConfigMeta)
 
 	for sRows.Next() {
@@ -368,6 +386,10 @@ func computeHeuristicStandings(contestID string, includeUpsolve bool) (*heuristi
 		if chosen[probID] == nil {
 			chosen[probID] = make(map[string]subSnap)
 		}
+		if subCounts[probID] == nil {
+			subCounts[probID] = make(map[string]int)
+		}
+		subCounts[probID][userID]++
 
 		prev, hasPrev := chosen[probID][userID]
 		switch cfg.ScoreMode {
@@ -439,11 +461,15 @@ func computeHeuristicStandings(contestID string, includeUpsolve bool) (*heuristi
 			if acRecords[userID] == nil {
 				acRecords[userID] = make(map[string]ContestACRecord)
 			}
+			rawCopy := snap.rawScore
 			acRecords[userID][probID] = ContestACRecord{
-				ProblemID: probID,
-				Score:     finalScore,
-				ACTime:    snap.submittedAt,
-				IsUpsolve: snap.isUpsolve,
+				ProblemID:       probID,
+				Score:           finalScore,
+				RawScore:        &rawCopy,
+				SubmissionCount: subCounts[probID][userID],
+				CaseScores:      snap.caseScores,
+				ACTime:          snap.submittedAt,
+				IsUpsolve:       snap.isUpsolve,
 			}
 		}
 	}
