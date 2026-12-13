@@ -481,10 +481,13 @@ func setContestRankingFinalized(contestID string, finalized bool) error {
 }
 
 type ContestACRecord struct {
-	ProblemID string
-	Score     int
-	ACTime    time.Time
-	IsUpsolve bool
+	ProblemID       string
+	Score           int
+	RawScore        *float64
+	SubmissionCount int
+	CaseScores      map[string]float64
+	ACTime          time.Time
+	IsUpsolve       bool
 }
 
 // 指定コンテストのAC記録を取得する (officialOnly=true の場合は時間内ACのみ)
