@@ -327,7 +327,7 @@ export default function ContestRanking() {
       </Box>
 
       {/* ヘッダーカード */}
-      <Card elevation={2} sx={{ mb: 3, borderTop: '4px solid #F1C40F' }}>
+      <Card elevation={2} sx={{ mb: 3 }}>
         <CardContent sx={{ p: 3 }}>
           <Box
             sx={{
