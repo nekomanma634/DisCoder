@@ -44,26 +44,56 @@ interface UsersIndexData {
 
 type GuideKey = 'howto' | 'commands' | 'hosting' | 'rating' | 'rules' | null;
 
-const ANNOUNCEMENTS = [
-  {
-    id: 'ann-2',
-    tag: '更新',
-    title: 'レーティング計算とユーザープロフィールページを追加しました',
-    date: '2026-12-13',
-  },
-  {
-    id: 'ann-1',
-    tag: '更新',
-    title: 'ジャッジのメモリ使用量計測に対応しました',
-    date: '2026-11-10',
-  },
-  {
-    id: 'ann-0',
-    tag: '告知',
-    title: 'Discoder β版を公開しました',
-    date: '2026-11-01',
-  },
-];
+interface AnnouncementItem {
+  id: string;
+  tag: string;
+  title: string;
+  body: string;
+  author_name?: string;
+  author_avatar?: string;
+  published_at: string;
+  edited_at?: string | null;
+  discord_url?: string;
+  images?: string[];
+}
+
+interface AnnouncementsPayload {
+  updated_at: string;
+  channel_id: string;
+  announcements: AnnouncementItem[];
+}
+
+function getAnnouncementTagStyle(tag: string) {
+  switch (tag) {
+    case '更新':
+    case 'アップデート':
+      return { color: '#1a7f37', borderColor: '#82cc99', bgcolor: '#f0fdf4' };
+    case '告知':
+    case 'お知らせ':
+    case 'ニュース':
+      return { color: '#0969da', borderColor: '#80ccff', bgcolor: '#f0f7ff' };
+    case '重要':
+    case '緊急':
+    case '障害':
+      return { color: '#cf222e', borderColor: '#ff8182', bgcolor: '#fff5f5' };
+    case 'メンテ':
+    case 'メンテナンス':
+      return { color: '#9a6700', borderColor: '#d4a72c', bgcolor: '#fffbeb' };
+    case '雑用':
+    default:
+      return { color: '#57606a', borderColor: '#d0d7de', bgcolor: '#ffffff' };
+  }
+}
+
+function formatDateOnly(iso: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 const DISCORD_COMMANDS = [
   { cmd: '/register', note: 'ユーザー登録' },
@@ -304,6 +334,9 @@ export default function Home() {
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [openGuide, setOpenGuide] = useState<GuideKey>(null);
   const [cmdTab, setCmdTab] = useState<'user' | 'admin'>('user');
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementItem | null>(null);
+  const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
 
   useEffect(() => {
     const baseUrl = import.meta.env.BASE_URL;
@@ -327,10 +360,20 @@ export default function Home() {
       .then((data) => (Array.isArray(data) ? [] : data.users || []))
       .catch(() => []);
 
-    Promise.all([fetchContests, fetchUsers])
-      .then(([contestList, userList]) => {
+    const fetchAnnouncements = fetch(`${baseUrl}announcements.json${cacheBust}`)
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || ct.includes('text/html')) return [];
+        return res.json() as Promise<AnnouncementsPayload>;
+      })
+      .then((data) => (Array.isArray(data) ? [] : data.announcements || []))
+      .catch(() => []);
+
+    Promise.all([fetchContests, fetchUsers, fetchAnnouncements])
+      .then(([contestList, userList, announcementList]) => {
         setContests(contestList);
         setUsers(userList);
+        setAnnouncements(announcementList);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -553,46 +596,94 @@ export default function Home() {
           </Panel>
 
           {/* お知らせ */}
-          <Panel title="お知らせ">
-            <Box>
-              {ANNOUNCEMENTS.map((item, idx) => (
-                <Box
-                  key={item.id}
+          <Panel
+            title="お知らせ"
+            action={
+              announcements.length > 6 ? (
+                <Typography
+                  component="button"
+                  type="button"
+                  onClick={() => setShowAllAnnouncements((prev) => !prev)}
+                  variant="caption"
                   sx={{
-                    px: 2,
-                    py: 1.25,
-                    display: 'flex',
-                    alignItems: 'baseline',
-                    gap: 1.5,
-                    borderBottom: idx < ANNOUNCEMENTS.length - 1 ? '1px solid #eaeef2' : 'none',
+                    border: 0,
+                    p: 0,
+                    bgcolor: 'transparent',
+                    cursor: 'pointer',
+                    color: '#0969da',
+                    '&:hover': { textDecoration: 'underline' },
                   }}
                 >
-                  <Typography
-                    variant="caption"
-                    sx={{ fontFamily: 'monospace', color: '#57606a', flexShrink: 0 }}
-                  >
-                    {item.date}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      px: 0.75,
-                      py: 0.1,
-                      borderRadius: 0.75,
-                      border: '1px solid #d0d7de',
-                      color: '#57606a',
-                      fontSize: '0.7rem',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {item.tag}
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: '#24292f' }}>
-                    {item.title}
-                  </Typography>
-                </Box>
-              ))}
-            </Box>
+                  {showAllAnnouncements ? '折りたたむ' : `すべて見る (${announcements.length}件)`}
+                </Typography>
+              ) : undefined
+            }
+          >
+            {loading ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+                <CircularProgress size={22} />
+              </Box>
+            ) : announcements.length === 0 ? (
+              <Typography variant="body2" sx={{ px: 2, py: 2, color: '#57606a' }}>
+                現在お知らせはありません。
+              </Typography>
+            ) : (
+              <Box>
+                {(showAllAnnouncements ? announcements : announcements.slice(0, 6)).map((item, idx, arr) => {
+                  const tagStyle = getAnnouncementTagStyle(item.tag);
+                  return (
+                    <Box
+                      key={item.id}
+                      onClick={() => setSelectedAnnouncement(item)}
+                      sx={{
+                        px: 2,
+                        py: 1.25,
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: 1.5,
+                        cursor: 'pointer',
+                        borderBottom: idx < arr.length - 1 ? '1px solid #eaeef2' : 'none',
+                        '&:hover': { bgcolor: '#f6f8fa' },
+                        '&:hover .announcement-title': { color: '#0969da', textDecoration: 'underline' },
+                      }}
+                    >
+                      <Typography
+                        variant="caption"
+                        sx={{ fontFamily: 'monospace', color: '#57606a', flexShrink: 0 }}
+                      >
+                        {formatDateOnly(item.published_at)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          px: 0.75,
+                          py: 0.1,
+                          borderRadius: 0.75,
+                          border: '1px solid',
+                          borderColor: tagStyle.borderColor,
+                          bgcolor: tagStyle.bgcolor,
+                          color: tagStyle.color,
+                          fontSize: '0.7rem',
+                          fontWeight: 600,
+                          flexShrink: 0,
+                          minWidth: 42,
+                          textAlign: 'center',
+                        }}
+                      >
+                        {item.tag}
+                      </Typography>
+                      <Typography
+                        className="announcement-title"
+                        variant="body2"
+                        sx={{ color: '#24292f', lineHeight: 1.5 }}
+                      >
+                        {item.title}
+                      </Typography>
+                    </Box>
+                  );
+                })}
+              </Box>
+            )}
           </Panel>
         </Box>
 
@@ -772,6 +863,173 @@ export default function Home() {
           </Panel>
         </Box>
       </Box>
+
+      {/* お知らせ詳細モーダル */}
+      <Dialog
+        open={selectedAnnouncement !== null}
+        onClose={() => setSelectedAnnouncement(null)}
+        maxWidth="md"
+        fullWidth
+        PaperProps={{
+          elevation: 0,
+          sx: {
+            borderRadius: 1.5,
+            border: '1px solid #d0d7de',
+            overflow: 'hidden',
+          },
+        }}
+      >
+        {selectedAnnouncement && (() => {
+          const tagStyle = getAnnouncementTagStyle(selectedAnnouncement.tag);
+          return (
+            <>
+              <DialogTitle
+                sx={{
+                  px: 2.5,
+                  py: 1.5,
+                  bgcolor: '#f6f8fa',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
+                  <Box
+                    component="span"
+                    sx={{
+                      px: 0.85,
+                      py: 0.15,
+                      borderRadius: 0.75,
+                      border: '1px solid',
+                      borderColor: tagStyle.borderColor,
+                      bgcolor: tagStyle.bgcolor,
+                      color: tagStyle.color,
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {selectedAnnouncement.tag}
+                  </Box>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#24292f' }}>
+                    {selectedAnnouncement.title}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={() => setSelectedAnnouncement(null)} aria-label="閉じる">
+                  <CloseIcon sx={{ fontSize: 18, color: '#57606a' }} />
+                </IconButton>
+              </DialogTitle>
+
+              <DialogContent dividers sx={{ px: 2.5, py: 2.25, borderColor: '#d0d7de' }}>
+                {/* 投稿日時・投稿者メタ情報 */}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 1,
+                    pb: 1.5,
+                    mb: 2,
+                    borderBottom: '1px solid #eaeef2',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    {selectedAnnouncement.author_name && (
+                      <>
+                        <Avatar
+                          src={selectedAnnouncement.author_avatar || undefined}
+                          alt={selectedAnnouncement.author_name}
+                          sx={{ width: 22, height: 22, fontSize: '0.7rem' }}
+                        >
+                          {selectedAnnouncement.author_name.slice(0, 1).toUpperCase()}
+                        </Avatar>
+                        <Typography variant="caption" sx={{ fontWeight: 600, color: '#24292f' }}>
+                          {selectedAnnouncement.author_name}
+                        </Typography>
+                      </>
+                    )}
+                  </Box>
+                  <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#57606a' }}>
+                    投稿: {formatStartTime(selectedAnnouncement.published_at)}
+                    {selectedAnnouncement.edited_at &&
+                      ` (編集: ${formatStartTime(selectedAnnouncement.edited_at)})`}
+                  </Typography>
+                </Box>
+
+                {/* 本文（Markdownレンダリング） */}
+                {selectedAnnouncement.body ? (
+                  <Box sx={{ fontSize: '0.9rem', color: '#24292f', '& p:first-of-type': { mt: 0 }, '& p:last-of-type': { mb: 0 } }}>
+                    <MarkdownRenderer content={selectedAnnouncement.body} />
+                  </Box>
+                ) : (
+                  <Typography variant="body2" sx={{ color: '#57606a' }}>
+                    本文はありません。
+                  </Typography>
+                )}
+
+                {/* 添付画像がある場合 */}
+                {selectedAnnouncement.images && selectedAnnouncement.images.length > 0 && (
+                  <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    {selectedAnnouncement.images.map((url, idx) => (
+                      <Box
+                        key={`${selectedAnnouncement.id}-img-${idx}`}
+                        component="img"
+                        src={url}
+                        alt={`添付画像 ${idx + 1}`}
+                        sx={{
+                          maxWidth: '100%',
+                          maxHeight: 420,
+                          objectFit: 'contain',
+                          borderRadius: 1,
+                          border: '1px solid #d0d7de',
+                          bgcolor: '#f6f8fa',
+                        }}
+                      />
+                    ))}
+                  </Box>
+                )}
+              </DialogContent>
+
+              <DialogActions
+                sx={{
+                  px: 2.5,
+                  py: 1.25,
+                  bgcolor: '#f6f8fa',
+                  justifyContent: selectedAnnouncement.discord_url ? 'space-between' : 'flex-end',
+                }}
+              >
+                {selectedAnnouncement.discord_url && (
+                  <Button
+                    component="a"
+                    href={selectedAnnouncement.discord_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    size="small"
+                    sx={{ color: '#0969da', textTransform: 'none' }}
+                  >
+                    Discord で開く ↗
+                  </Button>
+                )}
+                <Button
+                  onClick={() => setSelectedAnnouncement(null)}
+                  size="small"
+                  variant="outlined"
+                  sx={{
+                    color: '#24292f',
+                    borderColor: '#d0d7de',
+                    bgcolor: '#ffffff',
+                    '&:hover': { bgcolor: '#f3f4f6', borderColor: '#afb8c1' },
+                  }}
+                >
+                  閉じる
+                </Button>
+              </DialogActions>
+            </>
+          );
+        })()}
+      </Dialog>
 
       {/* ドキュメントモーダル */}
       <Dialog
