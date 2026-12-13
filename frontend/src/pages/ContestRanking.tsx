@@ -440,12 +440,14 @@ export default function ContestRanking() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               sx={{ bgcolor: '#ffffff', '& input': { fontSize: '0.84rem', py: 0.75 } }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon sx={{ fontSize: 16, color: '#57606a' }} />
-                  </InputAdornment>
-                ),
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon sx={{ fontSize: 16, color: '#57606a' }} />
+                    </InputAdornment>
+                  ),
+                },
               }}
             />
             <Button
@@ -535,10 +537,8 @@ export default function ContestRanking() {
                       ) : (
                         maxScore !== null && (
                           <Typography variant="caption" sx={{ display: 'block', color: '#57606a', fontWeight: 400 }}>
-                          {isHeuristic
-                            ? `提出 ${problemStats[prob.id]?.totalSubs ?? 0}回`
-                            : `${formatNumber(prob.score)}点`}
-                        </Typography>
+                            ({formatNumber(maxScore)}点)
+                          </Typography>
                         )
                       )}
                     </TableCell>
@@ -565,7 +565,7 @@ export default function ContestRanking() {
                             {prob.id}
                           </Typography>
                         </Tooltip>
-                        <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
+                        <Typography variant="caption" sx={{ display: 'block', color: '#57606a', fontWeight: 400 }}>
                           {isHeuristic
                             ? `提出 ${problemStats[prob.id]?.totalSubs ?? 0}回`
                             : `${formatNumber(prob.score)}点`}

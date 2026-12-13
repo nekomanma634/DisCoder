@@ -12,7 +12,6 @@ import {
   Typography,
   Chip,
   Divider,
-  Tooltip,
 } from '@mui/material';
 import MarkdownRenderer from '../components/MarkdownRenderer';
 import CopyableCodeBlock from '../components/CopyableCodeBlock';
@@ -32,18 +31,6 @@ export default function ProblemDetail() {
   const [config, setConfig] = useState<ProblemConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [tabIndex, setTabIndex] = useState(0);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const submitCommand = `/submit contest:${contestId} problem:${taskId}`;
-
-  const handleCopy = (key: string, text: string) => {
-    navigator.clipboard?.writeText(text).then(() => {
-      setCopiedKey(key);
-      setTimeout(() => {
-        setCopiedKey((prev) => (prev === key ? null : prev));
-      }, 1500);
-    });
-  };
 
   useEffect(() => {
     if (!contestId || !taskId) return;
@@ -103,7 +90,7 @@ export default function ProblemDetail() {
         <Card elevation={2}>
           <CardContent sx={{ p: 4 }}>
             <Box sx={{ mb: 2 }}>
-              <Typography variant="h5" fontWeight="bold" gutterBottom>
+              <Typography variant="h5" gutterBottom sx={{ fontWeight: 'bold' }}>
                 {taskId}
               </Typography>
               {config && (

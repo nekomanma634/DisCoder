@@ -193,7 +193,7 @@ export default function UserRanking() {
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
                 <EmojiEventsIcon sx={{ color: '#F1C40F', fontSize: 30 }} />
-                <Typography variant="h5" fontWeight="bold">
+                <Typography variant="h5" sx={{ fontWeight: 'bold' }}>
                   ユーザーランキング
                 </Typography>
               </Box>
@@ -209,12 +209,14 @@ export default function UserRanking() {
                 placeholder="ユーザー名で検索"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon fontSize="small" color="action" />
+                      </InputAdornment>
+                    ),
+                  },
                 }}
               />
 
@@ -344,8 +346,7 @@ export default function UserRanking() {
                                   <Typography
                                     className="user-display-name"
                                     variant="subtitle2"
-                                    fontWeight="bold"
-                                    sx={{ color: isRated ? user.color_hex : 'text.primary' }}
+                                    sx={{ color: isRated ? user.color_hex : 'text.primary', fontWeight: 'bold' }}
                                   >
                                     {user.display_name}
                                   </Typography>
@@ -380,8 +381,7 @@ export default function UserRanking() {
                               <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                                 <Typography
                                   variant="body1"
-                                  fontWeight="bold"
-                                  sx={{ color: user.color_hex, fontFamily: 'monospace' }}
+                                  sx={{ color: user.color_hex, fontFamily: 'monospace', fontWeight: 'bold' }}
                                 >
                                   {user.rating}
                                 </Typography>
@@ -400,10 +400,6 @@ export default function UserRanking() {
                             ) : (
                               <Chip label="Unrated" size="small" variant="outlined" />
                             )}
-                          </TableCell>
-
-                          <TableCell align="right" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
-                            {isRated ? user.max_rating : '-'}
                           </TableCell>
 
                           <TableCell align="right" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>

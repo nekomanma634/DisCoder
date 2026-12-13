@@ -106,7 +106,7 @@ export default function ContestDetail() {
         <CardContent sx={{ p: 4 }}>
           {meta && (
             <Box sx={{ mb: 3 }}>
-              <Typography variant="h4" fontWeight="bold" gutterBottom>
+              <Typography variant="h4" sx={{ fontWeight: 'bold' }} gutterBottom>
                 {meta.title}
               </Typography>
               <Typography variant="body2" color="text.secondary">
@@ -124,7 +124,7 @@ export default function ContestDetail() {
       {/* 問題一覧セクション */}
       <Card elevation={2}>
         <CardContent sx={{ p: 4 }}>
-          <Typography variant="h6" fontWeight="bold" gutterBottom>
+          <Typography variant="h6" sx={{ fontWeight: 'bold' }} gutterBottom>
             問題一覧
           </Typography>
           <Divider sx={{ mb: 2 }} />

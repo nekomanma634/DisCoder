@@ -98,7 +98,7 @@ function ContestTableSection({
     <Card elevation={2} sx={{ mb: 4, borderTop: `4px solid ${accentColor}` }}>
       <CardContent sx={{ p: 3 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-          <Typography variant="h6" fontWeight="bold">
+          <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
             {title}
           </Typography>
           <Chip label={`${contests.length} 件`} size="small" variant="outlined" />
@@ -136,13 +136,12 @@ function ContestTableSection({
                         component={Link}
                         to={`/contests/${contest.id}`}
                         variant="subtitle2"
-                        fontWeight="bold"
                         color="primary"
-                        sx={{ textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+                        sx={{ fontWeight: 'bold', textDecoration: 'none', color: 'inherit' }}
                       >
                         {contest.title}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" display="block" sx={{ fontFamily: 'monospace' }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontFamily: 'monospace' }}>
                         {" ID:"}{contest.id}
                       </Typography>
                     </TableCell>
@@ -255,7 +254,7 @@ export default function ContestList() {
           mb: 3,
         }}
       >
-        <Typography variant="h4" fontWeight="bold">
+        <Typography variant="h4" sx={{ fontWeight: 'bold' }}>
           コンテスト一覧
         </Typography>
 

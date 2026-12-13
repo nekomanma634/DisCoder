@@ -401,7 +401,9 @@ export default function Home() {
     const fetchUsers = fetch(`${baseUrl}users/index.json${cacheBust}`)
       .then((res) => {
         const ct = res.headers.get('content-type') || '';
-        if (!res.ok || ct.includes('text/html')) return [];
+        if (!res.ok || ct.includes('text/html')) {
+          return { updated_at: '', users: [] } as UsersIndexData;
+        }
         return res.json() as Promise<UsersIndexData>;
       })
       .then((data) => (Array.isArray(data) ? [] : data.users || []))
@@ -410,13 +412,15 @@ export default function Home() {
     const fetchAnnouncements = fetch(`${baseUrl}announcements.json${cacheBust}`)
       .then((res) => {
         const ct = res.headers.get('content-type') || '';
-        if (!res.ok || ct.includes('text/html')) return [];
+        if (!res.ok || ct.includes('text/html')) {
+          return { updated_at: '', channel_id: '', announcements: [] } as AnnouncementsPayload;
+        }
         return res.json() as Promise<AnnouncementsPayload>;
       })
       .then((data) => (Array.isArray(data) ? [] : data.announcements || []))
       .catch(() => []);
 
-      const fetchLanguages = fetch(`${baseUrl}languages.json${cacheBust}`)
+    const fetchLanguages = fetch(`${baseUrl}languages.json${cacheBust}`)
       .then((res) => {
         const ct = res.headers.get('content-type') || '';
         if (!res.ok || ct.includes('text/html')) return {};
@@ -1011,12 +1015,14 @@ export default function Home() {
         onClose={() => setSelectedAnnouncement(null)}
         maxWidth="md"
         fullWidth
-        PaperProps={{
-          elevation: 0,
-          sx: {
-            borderRadius: 1.5,
-            border: '1px solid #d0d7de',
-            overflow: 'hidden',
+        slotProps={{
+          paper: {
+            elevation: 0,
+            sx: {
+              borderRadius: 1.5,
+              border: '1px solid #d0d7de',
+              overflow: 'hidden',
+            },
           },
         }}
       >
@@ -1178,12 +1184,14 @@ export default function Home() {
         onClose={() => setOpenGuide(null)}
         maxWidth={openGuide === 'rating' || openGuide === 'languages' || openGuide === 'commands' || openGuide === 'hosting' ? 'md' : 'sm'}
         fullWidth
-        PaperProps={{
-          elevation: 0,
-          sx: {
-            borderRadius: 1.5,
-            border: '1px solid #d0d7de',
-            overflow: 'hidden',
+        slotProps={{
+          paper: {
+            elevation: 0,
+            sx: {
+              borderRadius: 1.5,
+              border: '1px solid #d0d7de',
+              overflow: 'hidden',
+            },
           },
         }}
       >
@@ -2044,7 +2052,6 @@ Score = 123456
               </TableContainer>
             </Box>
           )}
-          
         </DialogContent>
 
         <DialogActions sx={{ px: 2.5, py: 1.25, bgcolor: '#f6f8fa' }}>
