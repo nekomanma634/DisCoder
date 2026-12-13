@@ -258,6 +258,12 @@ const USER_COMMAND_SHEET: CommandSheetItem[] = [
 
 const ADMIN_COMMAND_SHEET: CommandSheetItem[] = [
   {
+    syntax: '/create_heuristic_problem name title statement testcases scorer score_mode [config]',
+    copyText: '/create_heuristic_problem',
+    role: 'Staff+',
+    desc: 'Scorer 付きのヒューリスティック問題を新規登録します',
+  },
+  {
     syntax: '/create_problem name title statement testcases [config]',
     copyText: '/create_problem',
     role: 'Staff+',
