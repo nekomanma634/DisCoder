@@ -2,33 +2,29 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Container,
-  Card,
-  CardContent,
+  Paper,
   Typography,
   Box,
   CircularProgress,
   Button,
-  Divider,
-  Chip,
   TextField,
   InputAdornment,
   FormControl,
-  InputLabel,
   Select,
   MenuItem,
+  Tabs,
+  Tab,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  Paper,
   Alert,
   Tooltip,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 
 interface ProblemMeta {
   id: string;
@@ -49,6 +45,7 @@ interface ContestMeta {
 interface SolvedProblem {
   score: number;
   ac_time: string;
+  is_upsolve?: boolean;
 }
 
 interface RankingEntry {
@@ -56,6 +53,7 @@ interface RankingEntry {
   username: string;
   score: number;
   last_ac: string | null;
+  joined_after_end?: boolean;
   solved?: Record<string, SolvedProblem>;
 }
 
@@ -63,30 +61,32 @@ interface ContestRankingData {
   contest_id: string;
   updated_at: string;
   rankings: RankingEntry[];
+  upsolve_rankings?: RankingEntry[];
 }
 
-function getContestStatus(startIso?: string, endIso?: string) {
-  if (!startIso || !endIso) return { label: '予定', color: 'default' as const };
+type RankingMode = 'official' | 'upsolve';
+
+function getContestPhase(startIso?: string, endIso?: string): 'upcoming' | 'active' | 'ended' {
+  if (!startIso || !endIso) return 'upcoming';
   const now = Date.now();
   const start = new Date(startIso).getTime();
   const end = new Date(endIso).getTime();
-  if (isNaN(start) || isNaN(end)) return { label: '予定', color: 'default' as const };
-  if (now < start) return { label: '開催予定', color: 'info' as const };
-  if (now <= end) return { label: '開催中', color: 'error' as const };
-  return { label: '終了', color: 'default' as const };
+  if (isNaN(start) || isNaN(end)) return 'upcoming';
+  if (now < start) return 'upcoming';
+  if (now <= end) return 'active';
+  return 'ended';
 }
 
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ja-JP', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
 }
 
 function formatTimeOnly(iso: string | null | undefined): string {
@@ -100,37 +100,26 @@ function formatTimeOnly(iso: string | null | undefined): string {
   });
 }
 
-function formatElapsed(startIso: string | undefined, acIso: string | null | undefined): string {
-  if (!startIso || !acIso) return '-';
+function formatElapsed(startIso: string | undefined, acIso: string | null | undefined, isUpsolve?: boolean): string {
+  if (!acIso) return '-';
+  if (isUpsolve) {
+    const d = new Date(acIso);
+    if (isNaN(d.getTime())) return '終了後';
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  }
+  if (!startIso) return '-';
   const start = new Date(startIso).getTime();
   const ac = new Date(acIso).getTime();
   if (isNaN(start) || isNaN(ac)) return '-';
-
-  // Admin特例提出などで開始前ACになった場合は時刻をそのまま返す
   if (ac < start) return formatTimeOnly(acIso);
 
   const totalSec = Math.floor((ac - start) / 1000);
   const hours = Math.floor(totalSec / 3600);
   const minutes = Math.floor((totalSec % 3600) / 60);
   const seconds = totalSec % 60;
-
   const pad = (n: number) => String(n).padStart(2, '0');
   if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
   return `${pad(minutes)}:${pad(seconds)}`;
-}
-
-function getRankBadge(rank: number): string {
-  if (rank === 1) return '🥇 1';
-  if (rank === 2) return '🥈 2';
-  if (rank === 3) return '🥉 3';
-  return String(rank);
-}
-
-function getRowBgColor(rank: number): string | undefined {
-  if (rank === 1) return 'rgba(255, 215, 0, 0.10)';
-  if (rank === 2) return 'rgba(192, 192, 192, 0.12)';
-  if (rank === 3) return 'rgba(205, 127, 50, 0.08)';
-  return undefined;
 }
 
 export default function ContestRanking() {
@@ -141,6 +130,7 @@ export default function ContestRanking() {
   const [selectedId, setSelectedId] = useState<string>(contestId || '');
   const [meta, setMeta] = useState<ContestMeta | null>(null);
   const [rankingData, setRankingData] = useState<ContestRankingData | null>(null);
+  const [mode, setMode] = useState<RankingMode>('official');
   const [loadingContests, setLoadingContests] = useState(true);
   const [loadingRanking, setLoadingRanking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -149,6 +139,7 @@ export default function ContestRanking() {
   useEffect(() => {
     if (contestId) {
       setSelectedId(contestId);
+      setMode('official');
     }
   }, [contestId]);
 
@@ -156,35 +147,20 @@ export default function ContestRanking() {
     const baseUrl = import.meta.env.BASE_URL;
     fetch(`${baseUrl}contests/index.json?t=${Date.now()}`)
       .then((res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || contentType.includes('text/html')) {
-          throw new Error('index.json not found');
-        }
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || ct.includes('text/html')) throw new Error('index.json not found');
         return res.json();
       })
       .then((list: ContestMeta[]) => {
         const safeList = Array.isArray(list) ? list : [];
-        safeList.sort(
-          (a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime()
-        );
+        safeList.sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
         setContests(safeList);
-
         if (!contestId && safeList.length > 0) {
-          const now = Date.now();
-          const active = safeList.find((c) => {
-            const s = new Date(c.start_time).getTime();
-            const e = new Date(c.end_time).getTime();
-            return !isNaN(s) && !isNaN(e) && now >= s && now <= e;
-          });
-          setSelectedId((active || safeList[0]).id);
+          setSelectedId(safeList[0].id);
         }
       })
-      .catch(() => {
-        setContests([]);
-      })
-      .finally(() => {
-        setLoadingContests(false);
-      });
+      .catch(() => setContests([]))
+      .finally(() => setLoadingContests(false));
   }, [contestId]);
 
   const fetchContestRanking = useCallback(async (targetId: string) => {
@@ -194,20 +170,18 @@ export default function ContestRanking() {
     const baseUrl = import.meta.env.BASE_URL;
     const cacheBust = `?t=${Date.now()}`;
 
-    const fetchRanking = fetch(`${baseUrl}contests/${targetId}/ranking.json${cacheBust}`).then(
-      (res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || contentType.includes('text/html')) {
-          throw new Error('ランキングファイル (ranking.json) が見つかりません。');
-        }
-        return res.json() as Promise<ContestRankingData>;
+    const fetchRanking = fetch(`${baseUrl}contests/${targetId}/ranking.json${cacheBust}`).then((res) => {
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || ct.includes('text/html')) {
+        throw new Error('ランキングファイル (ranking.json) が見つかりません。');
       }
-    );
+      return res.json() as Promise<ContestRankingData>;
+    });
 
     const fetchMeta = fetch(`${baseUrl}contests/${targetId}/meta.json${cacheBust}`)
       .then((res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || contentType.includes('text/html')) return null;
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || ct.includes('text/html')) return null;
         return res.json() as Promise<ContestMeta>;
       })
       .catch(() => null);
@@ -219,11 +193,7 @@ export default function ContestRanking() {
     } catch (err) {
       setRankingData(null);
       setMeta(await fetchMeta);
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'ランキングデータの読み込みに失敗しました。'
-      );
+      setErrorMsg(err instanceof Error ? err.message : 'ランキングデータの読み込みに失敗しました。');
     } finally {
       setLoadingRanking(false);
     }
@@ -235,6 +205,7 @@ export default function ContestRanking() {
     }
   }, [selectedId, fetchContestRanking]);
 
+  const phase = getContestPhase(meta?.start_time, meta?.end_time);
   const problems = useMemo(() => meta?.problems ?? [], [meta]);
 
   const maxScore = useMemo(() => {
@@ -242,27 +213,32 @@ export default function ContestRanking() {
     return problems.reduce((sum, p) => sum + (p.score || 0), 0);
   }, [problems]);
 
-  // 各問題のAC人数を集計（検索フィルタ前の全参加者ベース）
+  // タブに応じて表示対象のランキング配列を切り替え
+  const activeList = useMemo(() => {
+    if (!rankingData) return [];
+    if (mode === 'upsolve') {
+      return rankingData.upsolve_rankings ?? rankingData.rankings ?? [];
+    }
+    return rankingData.rankings ?? [];
+  }, [rankingData, mode]);
+
   const acCountByProblem = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const p of problems) {
-      counts[p.id] = 0;
-    }
-    for (const entry of rankingData?.rankings ?? []) {
+    for (const p of problems) counts[p.id] = 0;
+    for (const entry of activeList) {
       if (!entry.solved) continue;
       for (const probId of Object.keys(entry.solved)) {
         counts[probId] = (counts[probId] || 0) + 1;
       }
     }
     return counts;
-  }, [problems, rankingData]);
+  }, [problems, activeList]);
 
   const filteredRankings = useMemo(() => {
-    const list = rankingData?.rankings || [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((entry) => entry.username.toLowerCase().includes(q));
-  }, [rankingData, searchQuery]);
+    if (!q) return activeList;
+    return activeList.filter((entry) => entry.username.toLowerCase().includes(q));
+  }, [activeList, searchQuery]);
 
   const handleContestChange = (newId: string) => {
     setSelectedId(newId);
@@ -272,27 +248,26 @@ export default function ContestRanking() {
   if (loadingContests && !selectedId) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}>
-        <CircularProgress />
+        <CircularProgress size={26} />
       </Box>
     );
   }
 
   if (!selectedId && contests.length === 0) {
     return (
-      <Container maxWidth="lg">
-        <Alert severity="info">
-          公開されているコンテストがありません。Discord で `/export_web` を実行してデータを出力してください。
-        </Alert>
+      <Container maxWidth="lg" sx={{ py: 1 }}>
+        <Alert severity="info">公開されているコンテストがありません。</Alert>
       </Container>
     );
   }
 
-  const status = getContestStatus(meta?.start_time, meta?.end_time);
-  const totalParticipants = rankingData?.rankings.length ?? 0;
+  const totalParticipants = activeList.length;
+  const officialCount = rankingData?.rankings?.length ?? 0;
+  const upsolveCount = (rankingData?.upsolve_rankings ?? rankingData?.rankings ?? []).length;
 
   return (
-    <Container maxWidth="lg">
-      {/* 上部ナビゲーション */}
+    <Container maxWidth="lg" sx={{ py: 1 }}>
+      {/* 上部パンくず & コンテスト切替 */}
       <Box
         sx={{
           display: 'flex',
@@ -300,24 +275,29 @@ export default function ContestRanking() {
           alignItems: 'center',
           mb: 2,
           flexWrap: 'wrap',
-          gap: 1,
+          gap: 1.5,
         }}
       >
-        <Button component={Link} to={`/contests/${selectedId}`} variant="text" size="small">
-          ← コンテストページへ戻る
-        </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Typography
+            component={Link}
+            to={`/contests/${selectedId}`}
+            variant="caption"
+            sx={{ color: '#0969da', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+          >
+            ← コンテストページへ戻る
+          </Typography>
+        </Box>
 
         {contests.length > 0 && (
-          <FormControl size="small" sx={{ minWidth: 240, bgcolor: 'background.paper' }}>
-            <InputLabel id="contest-select-label">コンテスト切替</InputLabel>
+          <FormControl size="small" sx={{ minWidth: 240, bgcolor: '#ffffff' }}>
             <Select
-              labelId="contest-select-label"
               value={contests.some((c) => c.id === selectedId) ? selectedId : ''}
-              label="コンテスト切替"
               onChange={(e) => handleContestChange(e.target.value)}
+              sx={{ fontSize: '0.84rem' }}
             >
               {contests.map((c) => (
-                <MenuItem key={c.id} value={c.id}>
+                <MenuItem key={c.id} value={c.id} sx={{ fontSize: '0.84rem' }}>
                   {c.title} ({c.id})
                 </MenuItem>
               ))}
@@ -326,244 +306,301 @@ export default function ContestRanking() {
         )}
       </Box>
 
-      {/* ヘッダーカード */}
-      <Card elevation={2} sx={{ mb: 3 }}>
-        <CardContent sx={{ p: 3 }}>
-          <Box
-            sx={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-start',
-              flexWrap: 'wrap',
-              gap: 2,
-            }}
-          >
-            <Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5, flexWrap: 'wrap' }}>
-                <EmojiEventsIcon sx={{ color: '#F1C40F' }} />
-                <Typography variant="h5" fontWeight="bold">
-                  {meta?.title ? `${meta.title} 順位表` : `コンテスト順位表 (${selectedId})`}
-                </Typography>
-                <Chip label={status.label} color={status.color} size="small" />
-              </Box>
-              <Typography variant="body2" color="text.secondary">
-                コンテストID: <code>{selectedId}</code>
-                {rankingData?.updated_at && ` ／ 最終更新: ${formatDateTime(rankingData.updated_at)}`}
-                {rankingData && ` ／ 参加者: ${totalParticipants} 名`}
+      {/* メイン順位表パネル */}
+      <Paper
+        variant="outlined"
+        sx={{ borderRadius: 1.5, borderColor: '#d0d7de', overflow: 'hidden', bgcolor: '#ffffff' }}
+      >
+        {/* ヘッダー帯 */}
+        <Box
+          sx={{
+            px: 2.5,
+            py: 1.75,
+            bgcolor: '#f6f8fa',
+            borderBottom: '1px solid #d0d7de',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 2,
+          }}
+        >
+          <Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Typography variant="h6" sx={{ fontWeight: 700, color: '#24292f' }}>
+                {meta?.title ? `${meta.title} 順位表` : `順位表 (${selectedId})`}
               </Typography>
-            </Box>
-
-            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-              <TextField
-                size="small"
-                placeholder="ユーザー名で検索"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
+              <Box
+                component="span"
+                sx={{
+                  px: 0.9,
+                  py: 0.15,
+                  borderRadius: 0.75,
+                  border: '1px solid',
+                  borderColor: phase === 'active' ? '#cf222e' : phase === 'upcoming' ? '#0969da' : '#d0d7de',
+                  color: phase === 'active' ? '#cf222e' : phase === 'upcoming' ? '#0969da' : '#57606a',
+                  bgcolor: '#ffffff',
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
                 }}
-              />
-              <Button
-                variant="outlined"
-                size="medium"
-                startIcon={<RefreshIcon />}
-                onClick={() => fetchContestRanking(selectedId)}
-                disabled={loadingRanking}
               >
-                更新
-              </Button>
+                {phase === 'active' ? '開催中' : phase === 'upcoming' ? '開催予定' : '終了'}
+              </Box>
             </Box>
+            <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
+              ID: {selectedId}
+              {rankingData?.updated_at && ` / 更新: ${formatDateTime(rankingData.updated_at)}`}
+            </Typography>
           </Box>
-        </CardContent>
-      </Card>
 
-      {/* 順位表マトリクス */}
-      <Card elevation={2}>
-        <CardContent sx={{ p: 3 }}>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            <TextField
+              size="small"
+              placeholder="ユーザー名検索"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              sx={{ bgcolor: '#ffffff', '& input': { fontSize: '0.84rem', py: 0.75 } }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon sx={{ fontSize: 16, color: '#57606a' }} />
+                  </InputAdornment>
+                ),
+              }}
+            />
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<RefreshIcon sx={{ fontSize: 16 }} />}
+              onClick={() => fetchContestRanking(selectedId)}
+              disabled={loadingRanking}
+              sx={{
+                color: '#24292f',
+                borderColor: '#d0d7de',
+                bgcolor: '#ffffff',
+                '&:hover': { bgcolor: '#f3f4f6', borderColor: '#afb8c1' },
+              }}
+            >
+              更新
+            </Button>
+          </Box>
+        </Box>
+
+        {/* 本番 / 終了後込み 切り替えタブ */}
+        <Box
+          sx={{
+            px: 2,
+            borderBottom: '1px solid #d0d7de',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 1,
+          }}
+        >
+          <Tabs
+            value={mode}
+            onChange={(_, v: RankingMode) => setMode(v)}
+            sx={{ minHeight: 42, '& .MuiTab-root': { minHeight: 42, fontSize: '0.84rem', fontWeight: 600 } }}
+          >
+            <Tab value="official" label={`コンテスト時間内（本番: ${officialCount}名）`} />
+            <Tab value="upsolve" label={`終了後込み（Upsolve: ${upsolveCount}名）`} />
+          </Tabs>
+
+          <Typography variant="caption" sx={{ color: '#57606a', py: 1 }}>
+            {mode === 'official'
+              ? '※ レーティング算出の対象となるコンテスト時間内の順位表です'
+              : '※ 終了後の復習提出（青字表示）を含みます。ユーザーレーティングには影響しません'}
+          </Typography>
+        </Box>
+
+        {/* 順位表テーブル本体 */}
+        <Box sx={{ p: 2 }}>
           {loadingRanking ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-              <CircularProgress />
+              <CircularProgress size={26} />
             </Box>
           ) : errorMsg ? (
             <Alert severity="warning">
               {errorMsg} Discord で `/export_web contest:{selectedId}` を実行するか、次回の自動更新をお待ちください。
             </Alert>
-          ) : !rankingData || totalParticipants === 0 ? (
-            <Typography variant="body1" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
-              このコンテストにはまだ参加者がいません。Discord で `/join_contest contest:{selectedId}` から参加できます。
+          ) : totalParticipants === 0 ? (
+            <Typography variant="body2" sx={{ py: 4, textAlign: 'center', color: '#57606a' }}>
+              {mode === 'official'
+                ? 'コンテスト時間内の参加者はまだいません。'
+                : 'まだ参加者・提出者がいません。'}
             </Typography>
           ) : filteredRankings.length === 0 ? (
-            <Typography variant="body1" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
+            <Typography variant="body2" sx={{ py: 4, textAlign: 'center', color: '#57606a' }}>
               「{searchQuery}」に一致する参加者は見つかりませんでした。
             </Typography>
           ) : (
-            <>
-              <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
-                <Table size="small">
-                  <TableHead sx={{ bgcolor: '#f8f9fa' }}>
-                    <TableRow>
-                      <TableCell align="center" sx={{ minWidth: 72, fontWeight: 'bold' }}>
-                        順位
-                      </TableCell>
-                      <TableCell sx={{ minWidth: 150, fontWeight: 'bold' }}>
-                        ユーザー名
-                      </TableCell>
-                      <TableCell
-                        align="center"
-                        sx={{ minWidth: 110, fontWeight: 'bold', borderRight: '2px solid #e0e0e0' }}
-                      >
-                        総得点:
-                        {maxScore !== null && (
-                          <Typography variant="caption" display="block" color="text.secondary">
-                            {maxScore}
+            <TableContainer sx={{ border: '1px solid #d0d7de', borderRadius: 1, overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead sx={{ bgcolor: '#f6f8fa' }}>
+                  <TableRow sx={{ '& th': { color: '#24292f', fontWeight: 700, fontSize: '0.8rem' } }}>
+                    <TableCell align="center" sx={{ minWidth: 64 }}>順位</TableCell>
+                    <TableCell sx={{ minWidth: 160 }}>ユーザー名</TableCell>
+                    <TableCell align="center" sx={{ minWidth: 100, borderRight: '2px solid #d0d7de' }}>
+                      得点
+                      {maxScore !== null && (
+                        <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
+                          満点 {maxScore}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    {problems.map((prob) => (
+                      <TableCell key={prob.id} align="center" sx={{ minWidth: 96 }}>
+                        <Tooltip title={prob.title} arrow>
+                          <Typography
+                            component={Link}
+                            to={`/contests/${selectedId}/tasks/${prob.id}`}
+                            variant="caption"
+                            sx={{
+                              fontWeight: 700,
+                              color: '#0969da',
+                              fontFamily: 'monospace',
+                              fontSize: '0.82rem',
+                              textDecoration: 'none',
+                              '&:hover': { textDecoration: 'underline' },
+                            }}
+                          >
+                            {prob.id}
                           </Typography>
-                        )}
+                        </Tooltip>
+                        <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
+                          {prob.score}点
+                        </Typography>
                       </TableCell>
-                      {problems.map((prob) => (
-                        <TableCell key={prob.id} align="center" sx={{ minWidth: 96, fontWeight: 'bold' }}>
-                          <Tooltip title={prob.title} arrow>
-                            <Typography
-                              component={Link}
-                              to={`/contests/${selectedId}/tasks/${prob.id}`}
-                              variant="subtitle2"
-                              fontWeight="bold"
-                              color="primary"
+                    ))}
+                  </TableRow>
+                </TableHead>
+
+                <TableBody>
+                  {filteredRankings.map((entry) => (
+                    <TableRow key={`${mode}-${entry.rank}-${entry.username}`} hover>
+                      <TableCell align="center" sx={{ fontFamily: 'monospace', fontWeight: 700, py: 1.1 }}>
+                        {entry.rank}
+                      </TableCell>
+
+                      <TableCell sx={{ py: 1.1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                          <Typography variant="body2" sx={{ fontWeight: entry.rank <= 3 ? 700 : 500, color: '#24292f' }}>
+                            {entry.username}
+                          </Typography>
+                          {mode === 'upsolve' && entry.joined_after_end && (
+                            <Box
+                              component="span"
                               sx={{
-                                textDecoration: 'none',
-                                fontFamily: 'monospace',
-                                '&:hover': { textDecoration: 'underline' },
+                                px: 0.6,
+                                py: 0.05,
+                                borderRadius: 0.75,
+                                bgcolor: '#ddf4ff',
+                                color: '#0969da',
+                                fontSize: '0.68rem',
+                                fontWeight: 600,
                               }}
                             >
-                              {prob.id}
-                            </Typography>
-                          </Tooltip>
-                          <Typography variant="caption" display="block" color="text.secondary">
-                            _{prob.score}点
-                          </Typography>
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  </TableHead>
-
-                  <TableBody>
-                    {filteredRankings.map((entry) => (
-                      <TableRow
-                        key={`${entry.rank}-${entry.username}`}
-                        hover
-                        sx={{ bgcolor: getRowBgColor(entry.rank) }}
-                      >
-                        <TableCell align="center" sx={{ fontWeight: 'bold', fontSize: '0.95rem', py: 1.25 }}>
-                          {getRankBadge(entry.rank)}
-                        </TableCell>
-
-                        <TableCell sx={{ fontWeight: entry.rank <= 3 ? 'bold' : 'normal', py: 1.25 }}>
-                          {entry.username}
-                        </TableCell>
-
-                        <TableCell
-                          align="center"
-                          sx={{ borderRight: '2px solid #e0e0e0', py: 1.25 }}
-                        >
-                          <Tooltip
-                            title={
-                              entry.last_ac
-                                ? `最終AC時刻: ${formatTimeOnly(entry.last_ac)}`
-                                : 'ACなし'
-                            }
-                            arrow
-                          >
-                            <Box>
-                              <Typography variant="body2" fontWeight="bold" color="primary">
-                                {entry.score}
-                              </Typography>
-                              <Typography
-                                variant="caption"
-                                display="block"
-                                color="text.secondary"
-                                sx={{ fontFamily: 'monospace', lineHeight: 1.2 }}
-                              >
-                                {formatElapsed(meta?.start_time, entry.last_ac)}
-                              </Typography>
+                              終了後参加
                             </Box>
-                          </Tooltip>
-                        </TableCell>
+                          )}
+                        </Box>
+                      </TableCell>
 
-                        {problems.map((prob) => {
-                          const ac = entry.solved?.[prob.id];
-                          return (
-                            <TableCell key={prob.id} align="center" sx={{ py: 1.25 }}>
-                              {ac ? (
-                                <Tooltip title={`AC時刻: ${formatTimeOnly(ac.ac_time)}`} arrow>
-                                  <Box>
-                                    <Typography
-                                      variant="body2"
-                                      fontWeight="bold"
-                                      sx={{ color: '#2e7d32', lineHeight: 1.3 }}
-                                    >
-                                      {ac.score}
-                                    </Typography>
-                                    <Typography
-                                      variant="caption"
-                                      display="block"
-                                      color="text.secondary"
-                                      sx={{ fontFamily: 'monospace', lineHeight: 1.2 }}
-                                    >
-                                      {formatElapsed(meta?.start_time, ac.ac_time)}
-                                    </Typography>
-                                  </Box>
-                                </Tooltip>
-                              ) : (
-                                <Typography variant="body2" color="text.disabled">
-                                  -
-                                </Typography>
-                              )}
-                            </TableCell>
-                          );
-                        })}
-                      </TableRow>
-                    ))}
+                      <TableCell align="center" sx={{ borderRight: '2px solid #d0d7de', py: 1.1 }}>
+                        <Tooltip
+                          title={entry.last_ac ? `最終AC: ${formatDateTime(entry.last_ac)}` : 'ACなし'}
+                          arrow
+                        >
+                          <Box>
+                            <Typography variant="body2" sx={{ fontWeight: 700, color: '#0969da', fontFamily: 'monospace' }}>
+                              {entry.score}
+                            </Typography>
+                            <Typography
+                              variant="caption"
+                              display="block"
+                              sx={{ color: '#57606a', fontFamily: 'monospace', lineHeight: 1.2 }}
+                            >
+                              {formatElapsed(meta?.start_time, entry.last_ac, mode === 'upsolve' && entry.joined_after_end)}
+                            </Typography>
+                          </Box>
+                        </Tooltip>
+                      </TableCell>
 
-                    {/* 問題別 AC 人数サマリー行 */}
-                    {problems.length > 0 && (
-                      <TableRow sx={{ bgcolor: '#fafafa', borderTop: '2px solid #e0e0e0' }}>
-                        <TableCell colSpan={3} align="right" sx={{ fontWeight: 'bold', borderRight: '2px solid #e0e0e0' }}>
-                          正解者数 / 参加者数
-                        </TableCell>
-                        {problems.map((prob) => {
-                          const solvedCount = acCountByProblem[prob.id] || 0;
-                          const rate =
-                            totalParticipants > 0
-                              ? Math.round((solvedCount / totalParticipants) * 100)
-                              : 0;
-                          return (
-                            <TableCell key={prob.id} align="center">
-                              <Typography variant="body2" fontWeight="bold">
-                                {solvedCount} / {totalParticipants}
+                      {problems.map((prob) => {
+                        const ac = entry.solved?.[prob.id];
+                        return (
+                          <TableCell key={prob.id} align="center" sx={{ py: 1.1 }}>
+                            {ac ? (
+                              <Tooltip
+                                title={`${ac.is_upsolve ? '[終了後AC] ' : '[時間内AC] '}${formatDateTime(ac.ac_time)}`}
+                                arrow
+                              >
+                                <Box>
+                                  <Typography
+                                    variant="body2"
+                                    sx={{
+                                      fontWeight: 700,
+                                      fontFamily: 'monospace',
+                                      color: ac.is_upsolve ? '#0969da' : '#1a7f37',
+                                      lineHeight: 1.3,
+                                    }}
+                                  >
+                                    {ac.score}
+                                  </Typography>
+                                  <Typography
+                                    variant="caption"
+                                    display="block"
+                                    sx={{ color: '#57606a', fontFamily: 'monospace', lineHeight: 1.2 }}
+                                  >
+                                    {ac.is_upsolve
+                                      ? `終了後 (${formatElapsed(meta?.start_time, ac.ac_time, true)})`
+                                      : formatElapsed(meta?.start_time, ac.ac_time, false)}
+                                  </Typography>
+                                </Box>
+                              </Tooltip>
+                            ) : (
+                              <Typography variant="body2" sx={{ color: '#8c959f' }}>
+                                -
                               </Typography>
-                              <Typography variant="caption" color="text.secondary">
-                                ({rate}%)
-                              </Typography>
-                            </TableCell>
-                          );
-                        })}
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+                            )}
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
 
-              <Divider sx={{ my: 2 }} />
-              <Typography variant="caption" color="text.secondary">
-                ※ 同点の場合は、最後に初ACを獲得した時刻が早い参加者が上位になります。各セルにカーソルを合わせると正確な AC 時刻を確認できます。
-              </Typography>
-            </>
+                  {problems.length > 0 && (
+                    <TableRow sx={{ bgcolor: '#f6f8fa', borderTop: '2px solid #d0d7de' }}>
+                      <TableCell
+                        colSpan={3}
+                        align="right"
+                        sx={{ fontWeight: 700, fontSize: '0.8rem', borderRight: '2px solid #d0d7de', color: '#57606a' }}
+                      >
+                        正解者数 / 参加者数
+                      </TableCell>
+                      {problems.map((prob) => {
+                        const solvedCount = acCountByProblem[prob.id] || 0;
+                        const rate = totalParticipants > 0 ? Math.round((solvedCount / totalParticipants) * 100) : 0;
+                        return (
+                          <TableCell key={prob.id} align="center">
+                            <Typography variant="caption" sx={{ fontWeight: 700, fontFamily: 'monospace', display: 'block' }}>
+                              {solvedCount} / {totalParticipants}
+                            </Typography>
+                            <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
+                              ({rate}%)
+                            </Typography>
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </TableContainer>
           )}
-        </CardContent>
-      </Card>
+        </Box>
+      </Paper>
     </Container>
   );
 }

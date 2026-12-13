@@ -780,7 +780,7 @@ export default function Home() {
           {openGuide === 'rating' && (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
               <Typography variant="body2" sx={{ color: '#57606a', lineHeight: 1.75 }}>
-                小〜中規模コンテストでもレーティングが極端に乱高下しないよう、<strong>参加人数・参加者のレート帯・問題のAC率と配点</strong>を組み合わせた IRT ベースのハイブリッドモデルで算出します（初期内部レート <InlineCode>800</InlineCode>）。
+                小〜中規模コンテストでもレーティングが極端に乱高下しないよう、<strong>参加人数・参加者のレート帯・問題のAC率と配点</strong>を組み合わせた IRT ベースのハイブリッドモデルで算出します（初期内部レート <InlineCode>600</InlineCode>）。
               </Typography>
 
               {/* Step 1 */}
