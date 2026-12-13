@@ -20,6 +20,8 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Tabs,
+  Tab,
 } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckIcon from '@mui/icons-material/Check';
@@ -40,7 +42,7 @@ interface UsersIndexData {
   users: UserSummary[];
 }
 
-type GuideKey = 'howto' | 'rating' | 'rules' | null;
+type GuideKey = 'howto' | 'commands' | 'hosting' | 'rating' | 'rules' | null;
 
 const ANNOUNCEMENTS = [
   {
@@ -150,6 +152,98 @@ const JUDGE_STATUSES = [
   { code: 'CE', color: '#57606a', bg: '#eaeef2', desc: 'コンパイルエラー' },
 ];
 
+interface CommandSheetItem {
+  syntax: string;
+  copyText: string;
+  role?: 'Staff+' | 'Admin';
+  desc: string;
+}
+
+const USER_COMMAND_SHEET: CommandSheetItem[] = [
+  {
+    syntax: '/register',
+    copyText: '/register',
+    desc: 'Discoder にユーザー登録します（初回のみ必要）',
+  },
+  {
+    syntax: '/profile',
+    copyText: '/profile',
+    desc: '自分の登録情報と現在のロールを確認します',
+  },
+  {
+    syntax: '/join_contest contest:<ID>',
+    copyText: '/join_contest contest:',
+    desc: '指定したコンテストにエントリーします',
+  },
+  {
+    syntax: '/submit contest:<ID> problem:<ID> file:<添付>',
+    copyText: '/submit contest: problem:',
+    desc: 'ソースコードを提出します（開始前は不可・終了後は未エントリーでも Upsolve 提出可）',
+  },
+  {
+    syntax: '/contest_ranking contest:<ID> [mode]',
+    copyText: '/contest_ranking contest:',
+    desc: '順位表を表示します。mode 省略時は本番順位表、overall で終了後込みを表示',
+  },
+];
+
+const ADMIN_COMMAND_SHEET: CommandSheetItem[] = [
+  {
+    syntax: '/create_problem name title statement testcases [config]',
+    copyText: '/create_problem',
+    role: 'Staff+',
+    desc: '問題文 (.md) とテストケース (.zip) から問題を新規登録します',
+  },
+  {
+    syntax: '/list_problems',
+    copyText: '/list_problems',
+    role: 'Staff+',
+    desc: '登録済みの問題一覧を表示します',
+  },
+  {
+    syntax: '/add_problem problem:<ID> contest:<ID>',
+    copyText: '/add_problem problem: contest:',
+    role: 'Staff+',
+    desc: '既存の問題を指定したコンテストに追加します',
+  },
+  {
+    syntax: '/import_md file:<.md>',
+    copyText: '/import_md',
+    role: 'Staff+',
+    desc: 'メタデータ付き Markdown からコンテストや問題を自動構築します',
+  },
+  {
+    syntax: '/publish_contest contest:<ID>',
+    copyText: '/publish_contest contest:',
+    role: 'Staff+',
+    desc: '指定コンテストの問題・順位表を Web サイトへ公開・更新します',
+  },
+  {
+    syntax: '/recalc_ratings',
+    copyText: '/recalc_ratings',
+    role: 'Staff+',
+    desc: '全終了コンテストのレートを頭から再計算し、ユーザー情報を Web 同期します',
+  },
+  {
+    syntax: '/test_problem problem:<ID> file:<添付>',
+    copyText: '/test_problem problem:',
+    role: 'Admin',
+    desc: '問題のテストケースに対して想定解などを検証実行します（順位・レートに無影響）',
+  },
+  {
+    syntax: '/set_role target:<User> role:<admin|staff|user>',
+    copyText: '/set_role',
+    role: 'Admin',
+    desc: 'ユーザーの権限ロールを変更します',
+  },
+  {
+    syntax: '/sandbox action:<status|start|stop|delete>',
+    copyText: '/sandbox action:status',
+    role: 'Admin',
+    desc: 'ジャッジ用 Docker サンドボックスコンテナの状態確認・起動・停止・削除を行います',
+  },
+];
+
 function InlineCode({ children }: { children: React.ReactNode }) {
   return (
     <Box
@@ -209,6 +303,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [openGuide, setOpenGuide] = useState<GuideKey>(null);
+  const [cmdTab, setCmdTab] = useState<'user' | 'admin'>('user');
 
   useEffect(() => {
     const baseUrl = import.meta.env.BASE_URL;
@@ -652,6 +747,8 @@ export default function Home() {
             <Box sx={{ py: 0.75 }}>
               {[
                 { key: 'howto' as const, label: '参加・提出の手順' },
+                { key: 'commands' as const, label: 'コマンドチートシート' },
+                { key: 'hosting' as const, label: 'コンテスト開催の手引き' },
                 { key: 'rating' as const, label: 'レーティング仕様' },
                 { key: 'rules' as const, label: 'ジャッジ・提出ルール' },
               ].map((link, idx, arr) => (
@@ -680,7 +777,7 @@ export default function Home() {
       <Dialog
         open={openGuide !== null}
         onClose={() => setOpenGuide(null)}
-        maxWidth={openGuide === 'rating' ? 'md' : 'sm'}
+        maxWidth={openGuide === 'rating' || openGuide === 'commands' || openGuide === 'hosting' ? 'md' : 'sm'}
         fullWidth
         PaperProps={{
           elevation: 0,
@@ -703,6 +800,8 @@ export default function Home() {
         >
           <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#24292f' }}>
             {openGuide === 'howto' && '参加・提出の手順'}
+            {openGuide === 'commands' && 'コマンドチートシート'}
+            {openGuide === 'hosting' && 'コンテスト開催の手引き'}
             {openGuide === 'rating' && 'レーティング仕様'}
             {openGuide === 'rules' && 'ジャッジ・提出ルール'}
           </Typography>
@@ -712,6 +811,205 @@ export default function Home() {
         </DialogTitle>
 
         <DialogContent dividers sx={{ px: 2.5, py: 2.5, borderColor: '#d0d7de' }}>
+          {openGuide === 'hosting' && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+              <Typography variant="body2" sx={{ color: '#57606a', lineHeight: 1.75 }}>
+                Admin / Staff がコンテストを企画してから終了・レート確定させるまでの標準手順です。操作はすべて Discord のスラッシュコマンドで行います。
+              </Typography>
+
+              {/* 手順 1〜5 */}
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {[
+                  {
+                    step: '1',
+                    title: '事前準備（権限・ジャッジ環境の確認）',
+                    body: (
+                      <>
+                        運営メンバーへ必要に応じて <InlineCode>/set_role</InlineCode>（Admin 専用）で <InlineCode>staff</InlineCode> 権限を付与します。続けて <InlineCode>/sandbox action:status</InlineCode> でジャッジ用コンテナが稼働中か確認し、停止していれば <InlineCode>/sandbox action:start</InlineCode> で起動しておきます。
+                      </>
+                    ),
+                  },
+                  {
+                    step: '2',
+                    title: '問題の作成とテストケース検証',
+                    body: (
+                      <>
+                        <InlineCode>/create_problem</InlineCode> に問題ID・タイトル・問題文（<InlineCode>.md</InlineCode>）・テストケース（<InlineCode>.zip</InlineCode>）・任意で設定ファイル（<InlineCode>config.json</InlineCode>）を添付して登録します。登録後、開始前に Admin が <InlineCode>/test_problem</InlineCode> で想定解を実行し、AC 判定や実行時間・メモリ制限に問題がないか必ず検証してください（検証提出は順位・レートに影響しません）。
+                      </>
+                    ),
+                  },
+                  {
+                    step: '3',
+                    title: 'コンテストの構築と問題の紐づけ',
+                    body: (
+                      <>
+                        コンテストのメタデータ（ID・タイトル・開始／終了時刻など）を記載した Markdown を <InlineCode>/import_md</InlineCode> で取り込み、コンテストを作成します。既存の問題を割り当てる場合は <InlineCode>/list_problems</InlineCode> で問題IDを確認のうえ <InlineCode>/add_problem</InlineCode> で追加します。
+                      </>
+                    ),
+                  },
+                  {
+                    step: '4',
+                    title: 'Web 公開と参加者へのアナウンス',
+                    body: (
+                      <>
+                        <InlineCode>/publish_contest contest:&lt;ID&gt;</InlineCode> を実行すると、問題データと初期順位表が <InlineCode>frontend/public/contests/</InlineCode> へ出力されます。フロントエンドへ反映・公開したうえで、参加者に <InlineCode>/register</InlineCode> と <InlineCode>/join_contest contest:&lt;ID&gt;</InlineCode> の実行を案内してください（開始前の <InlineCode>/submit</InlineCode> は自動でブロックされます）。
+                      </>
+                    ),
+                  },
+                  {
+                    step: '5',
+                    title: '開催中の運用と終了後のレート確定',
+                    body: (
+                      <>
+                        開催中はスケジューラが自動で順位表 JSON を定期更新します。終了時刻を過ぎると、スケジューラが未計算のコンテストを検知して<strong>時間内（本番）の成績のみ</strong>でレーティングを1回だけ確定し、ユーザー情報を Web 出力します。終了後の <InlineCode>/submit</InlineCode> は自動で Upsolve 提出扱いとなり、本番順位・ユーザーレーティングには影響しません。
+                      </>
+                    ),
+                  },
+                ].map((item) => (
+                  <Box key={item.step} sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>
+                    <Box
+                      sx={{
+                        width: 22,
+                        height: 22,
+                        mt: 0.15,
+                        borderRadius: '50%',
+                        border: '1px solid #d0d7de',
+                        bgcolor: '#f6f8fa',
+                        color: '#24292f',
+                        fontFamily: 'monospace',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {item.step}
+                    </Box>
+                    <Box>
+                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#24292f', mb: 0.35 }}>
+                        {item.title}
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: '#57606a', lineHeight: 1.7 }}>
+                        {item.body}
+                      </Typography>
+                    </Box>
+                  </Box>
+                ))}
+              </Box>
+
+              {/* 添付ファイルの形式リファレンス */}
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+                  gap: 1.5,
+                }}
+              >
+                <Box
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1,
+                    bgcolor: '#f6f8fa',
+                    border: '1px solid #d0d7de',
+                  }}
+                >
+                  <Typography variant="caption" sx={{ fontWeight: 700, color: '#24292f', display: 'block', mb: 0.75 }}>
+                    testcases.zip のフォルダ構成
+                  </Typography>
+                  <Box
+                    component="pre"
+                    sx={{
+                      m: 0,
+                      fontFamily: 'monospace',
+                      fontSize: '0.76rem',
+                      lineHeight: 1.6,
+                      color: '#24292f',
+                      overflowX: 'auto',
+                    }}
+                  >
+{`testcases.zip
+├── in/
+│   ├── sample1.txt
+│   └── case1.txt
+└── out/
+    ├── sample1.txt
+    └── case1.txt`}
+                  </Box>
+                </Box>
+
+                <Box
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1,
+                    bgcolor: '#f6f8fa',
+                    border: '1px solid #d0d7de',
+                  }}
+                >
+                  <Typography variant="caption" sx={{ fontWeight: 700, color: '#24292f', display: 'block', mb: 0.75 }}>
+                    config.json の記述例（省略可）
+                  </Typography>
+                  <Box
+                    component="pre"
+                    sx={{
+                      m: 0,
+                      fontFamily: 'monospace',
+                      fontSize: '0.76rem',
+                      lineHeight: 1.6,
+                      color: '#24292f',
+                      overflowX: 'auto',
+                    }}
+                  >
+{`{
+  "score": 200,
+  "time_limit": 2.0,
+  "memory_limit": 256
+}`}
+                  </Box>
+                </Box>
+              </Box>
+
+              {/* 運用上の補足・配点目安 */}
+              <Box
+                sx={{
+                  px: 1.75,
+                  py: 1.25,
+                  borderRadius: 1,
+                  border: '1px solid #d0d7de',
+                  bgcolor: '#ffffff',
+                }}
+              >
+                <Typography variant="caption" sx={{ fontWeight: 700, color: '#24292f', display: 'block', mb: 0.5 }}>
+                  運用上の注意・配点目安
+                </Typography>
+                <Box
+                  component="ul"
+                  sx={{
+                    m: 0,
+                    pl: 2.25,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 0.4,
+                    color: '#57606a',
+                    fontSize: '0.8rem',
+                    lineHeight: 1.65,
+                  }}
+                >
+                  <li>
+                    少人数回は配点から推定する事前難易度の影響が大きくなるため、配点は原則 <InlineCode>100(灰)</InlineCode> / <InlineCode>200(茶)</InlineCode> / <InlineCode>300(緑)</InlineCode> / <InlineCode>400(水)</InlineCode> / <InlineCode>500(青)</InlineCode> を目安に統一してください。
+                  </li>
+                  <li>
+                    問題文や配点を修正した際は <InlineCode>/publish_contest</InlineCode> を再実行すると Web 側へ即時反映されます。
+                  </li>
+                  <li>
+                    レート計算式の変更などで過去の全終了コンテストをやり直す場合のみ <InlineCode>/recalc_ratings</InlineCode> を実行してください（通常開催時は自動確定されるため不要です）。
+                  </li>
+                </Box>
+              </Box>
+            </Box>
+          )}
+
           {openGuide === 'howto' && (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               {[
@@ -774,6 +1072,101 @@ export default function Home() {
                   </Box>
                 </Box>
               ))}
+            </Box>
+          )}
+
+          {openGuide === 'commands' && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <Box sx={{ borderBottom: '1px solid #d0d7de' }}>
+                <Tabs
+                  value={cmdTab}
+                  onChange={(_, v: 'user' | 'admin') => setCmdTab(v)}
+                  sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38, py: 0.75, fontSize: '0.84rem', fontWeight: 600 } }}
+                >
+                  <Tab value="user" label={`参加者向け (${USER_COMMAND_SHEET.length})`} />
+                  <Tab value="admin" label={`運営・管理者向け (${ADMIN_COMMAND_SHEET.length})`} />
+                </Tabs>
+              </Box>
+
+              <TableContainer sx={{ border: '1px solid #d0d7de', borderRadius: 1 }}>
+                <Table size="small">
+                  <TableHead sx={{ bgcolor: '#f6f8fa' }}>
+                    <TableRow sx={{ '& th': { color: '#57606a', fontWeight: 600, fontSize: '0.76rem', py: 0.85 } }}>
+                      <TableCell sx={{ width: cmdTab === 'admin' ? '44%' : '46%' }}>コマンド</TableCell>
+                      {cmdTab === 'admin' && <TableCell align="center" sx={{ width: 72 }}>権限</TableCell>}
+                      <TableCell>用途</TableCell>
+                      <TableCell align="center" sx={{ width: 44 }} />
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {(cmdTab === 'user' ? USER_COMMAND_SHEET : ADMIN_COMMAND_SHEET).map((item) => {
+                      const isCopied = copiedCmd === item.copyText;
+                      return (
+                        <TableRow key={item.syntax} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
+                          <TableCell sx={{ py: 1, verticalAlign: 'top' }}>
+                            <Typography
+                              component="code"
+                              sx={{
+                                display: 'inline-block',
+                                fontFamily: 'monospace',
+                                fontSize: '0.78rem',
+                                color: '#24292f',
+                                bgcolor: '#f6f8fa',
+                                border: '1px solid #d0d7de',
+                                borderRadius: 0.75,
+                                px: 0.75,
+                                py: 0.25,
+                                wordBreak: 'break-word',
+                              }}
+                            >
+                              {item.syntax}
+                            </Typography>
+                          </TableCell>
+                          {cmdTab === 'admin' && (
+                            <TableCell align="center" sx={{ py: 1, verticalAlign: 'top' }}>
+                              <Box
+                                component="span"
+                                sx={{
+                                  display: 'inline-block',
+                                  px: 0.7,
+                                  py: 0.1,
+                                  borderRadius: 0.75,
+                                  border: '1px solid',
+                                  borderColor: item.role === 'Admin' ? '#cf222e' : '#9a6700',
+                                  color: item.role === 'Admin' ? '#cf222e' : '#9a6700',
+                                  fontSize: '0.68rem',
+                                  fontWeight: 600,
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {item.role}
+                              </Box>
+                            </TableCell>
+                          )}
+                          <TableCell sx={{ py: 1, verticalAlign: 'top', color: '#57606a', fontSize: '0.82rem', lineHeight: 1.6 }}>
+                            {item.desc}
+                          </TableCell>
+                          <TableCell align="center" sx={{ py: 0.75, verticalAlign: 'top' }}>
+                            <Tooltip title={isCopied ? 'コピー済み' : 'コマンドをコピー'} arrow>
+                              <IconButton size="small" onClick={() => handleCopy(item.copyText)} sx={{ p: 0.5 }}>
+                                {isCopied ? (
+                                  <CheckIcon sx={{ fontSize: 15, color: '#1a7f37' }} />
+                                ) : (
+                                  <ContentCopyIcon sx={{ fontSize: 15, color: '#57606a' }} />
+                                )}
+                              </IconButton>
+                            </Tooltip>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              <Typography variant="caption" sx={{ color: '#57606a' }}>
+                ※ <code>[ ]</code> は省略可能なオプションです。グローバルコマンドの変更が Discord クライアントに反映されるまで最大数分かかる場合があります。
+              </Typography>
             </Box>
           )}
 
