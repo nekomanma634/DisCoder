@@ -37,7 +37,7 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 		},
 	})
 
-	role, isReg, err := getUserRole(user.ID)
+	_, isReg, err := getUserRole(user.ID)
 	if err != nil || !isReg {
 		s.ChannelMessageSend(dmChannelID, "❌ エラー: 先に `/register` を実行してシステムに登録してください。")
 		return
@@ -73,26 +73,30 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 		return
 	}
 
-	if !isUserJoinedContest(contestID, user.ID) {
-		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("エラー: コンテスト `%s` に参加登録していません。先に `/join_contest` を実行してください。", contestID))
+	startTime, endTime, err := getContestTimes(contestID)
+	if err != nil {
+		s.ChannelMessageSend(dmChannelID, "エラー: コンテスト期間の取得に失敗しました。")
 		return
 	}
 
-	startTime, endTime, err := getContestTimes(contestID)
-	if err == nil {
-		now := time.Now()
-		isTimeValid := now.After(startTime) && now.Before(endTime)
+	now := time.Now()
+	if now.Before(startTime) {
+		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("⚠️ 提出却下: コンテスト `%s` はまだ開始していません。\n開始予定時刻: %s\n（※Adminによる事前検証は `/test_problem` を使用してください）", contestID, startTime.Format("2006/01/02 15:04:05")))
+		return
+	}
 
-		if !isTimeValid {
-			if role != "admin" {
-				if now.Before(startTime) {
-					s.ChannelMessageSend(dmChannelID, fmt.Sprintf("⚠️ 提出却下: コンテスト `%s` はまだ開始していません。\n開始予定時刻: %s", contestID, startTime.Format("2006/01/02 15:04:05")))
-				} else if now.After(endTime) {
-					s.ChannelMessageSend(dmChannelID, fmt.Sprintf("⚠️ 提出却下: コンテスト `%s` はすでに終了しました。\nお疲れ様でした！", contestID))
-				}
-				return
-			} else {
-				s.ChannelMessageSend(dmChannelID, "🔧 **[ADMIN INFO]** 現在コンテスト期間外ですが、Admin権限により特例で提出を受け付けました。")
+	isUpsolve := now.After(endTime)
+	if !isUpsolve {
+		// コンテスト開催中は事前の参加登録が必須
+		if !isUserJoinedContest(contestID, user.ID) {
+			s.ChannelMessageSend(dmChannelID, fmt.Sprintf("エラー: コンテスト `%s` に参加登録していません。先に `/join_contest` を実行してください。", contestID))
+			return
+		}
+	} else {
+		// コンテスト終了後は未エントリーでも終了後参加者として自動登録して提出を許可
+		if !isUserJoinedContest(contestID, user.ID) {
+			if err := joinContestDB(contestID, user.ID, true); err != nil {
+				log.Printf("[WARN] [DB] 終了後提出の自動参加登録に失敗: %v\n", err)
 			}
 		}
 	}
@@ -128,12 +132,17 @@ func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *di
 		Filename:    attachment.Filename,
 		FilePath:    filePath,
 		DMChannelID: dmChannelID,
-		SubmittedAt: time.Now(),
+		SubmittedAt: now,
 		IsTest:      false,
+		IsUpsolve:   isUpsolve,
 		ContestID:   contestID,
 	}
 
-	s.ChannelMessageSend(dmChannelID, fmt.Sprintf("✅ **%s** への提出を受け付けました！\n問題: `%s`\nファイル: `%s`\n現在ジャッジ中です...", contestID, problemID, attachment.Filename))
+	if isUpsolve {
+		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("📚 **%s** への終了後提出（Upsolve）を受け付けました！\n問題: `%s`\nファイル: `%s`\n現在ジャッジ中です...（※本番順位・レーティングには影響しません）", contestID, problemID, attachment.Filename))
+	} else {
+		s.ChannelMessageSend(dmChannelID, fmt.Sprintf("✅ **%s** への提出を受け付けました！\n問題: `%s`\nファイル: `%s`\n現在ジャッジ中です...", contestID, problemID, attachment.Filename))
+	}
 
 	JudgeQueue <- submissionData
 }
@@ -777,7 +786,12 @@ func handleJoinContest(s *discordgo.Session, i *discordgo.InteractionCreate, use
 		return
 	}
 
-	if err := joinContestDB(contestID, user.ID); err != nil {
+	joinedAfterEnd := false
+	if _, endTime, err := getContestTimes(contestID); err == nil && time.Now().After(endTime) {
+		joinedAfterEnd = true
+	}
+
+	if err := joinContestDB(contestID, user.ID, joinedAfterEnd); err != nil {
 		log.Printf("[ERROR] [DB] コンテスト参加登録に失敗 (User: %s, Contest: %s): %v\n", user.ID, contestID, err)
 		respondEphemeral(s, i, "サーバーエラー: 参加登録に失敗しました。")
 		return
@@ -795,14 +809,23 @@ func handleJoinContest(s *discordgo.Session, i *discordgo.InteractionCreate, use
 }
 
 func handleContestRanking(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, data discordgo.ApplicationCommandInteractionData) {
-	contestID := data.Options[0].StringValue()
+	var contestID string
+	mode := "official"
+	for _, opt := range data.Options {
+		if opt.Name == "contest" {
+			contestID = opt.StringValue()
+		} else if opt.Name == "mode" {
+			mode = opt.StringValue()
+		}
+	}
+	includeUpsolve := mode == "overall"
 
 	if !isContestExists(contestID) {
 		respondEphemeral(s, i, fmt.Sprintf("❌ エラー: コンテスト `%s` は存在しません。", contestID))
 		return
 	}
 
-	participants, err := getContestRankingDB(contestID)
+	participants, err := getContestRankingDB(contestID, includeUpsolve)
 	if err != nil {
 		log.Printf("[ERROR] [DB] ランキング取得に失敗 (Contest: %s): %v\n", contestID, err)
 		respondEphemeral(s, i, "サーバーエラー: ランキングの取得に失敗しました。")
@@ -1025,32 +1048,35 @@ func handleExportWeb(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 }
 
 type WebSolvedProblem struct {
-	Score  int    `json:"score"`
-	ACTime string `json:"ac_time"`
+	Score     int    `json:"score"`
+	ACTime    string `json:"ac_time"`
+	IsUpsolve bool   `json:"is_upsolve"`
 }
 
 type WebRankingEntry struct {
-	Rank     int                         `json:"rank"`
-	Username string                      `json:"username"`
-	Score    int                         `json:"score"`
-	LastAC   *string                     `json:"last_ac"` // 未ACの場合は null
-	Solved   map[string]WebSolvedProblem `json:"solved"`  // problem_id -> AC情報
+	Rank           int                         `json:"rank"`
+	Username       string                      `json:"username"`
+	Score          int                         `json:"score"`
+	LastAC         *string                     `json:"last_ac"` // 未ACの場合は null
+	JoinedAfterEnd bool                        `json:"joined_after_end,omitempty"`
+	Solved         map[string]WebSolvedProblem `json:"solved"` // problem_id -> AC情報
 }
 
 type WebContestRanking struct {
-	ContestID string            `json:"contest_id"`
-	UpdatedAt string            `json:"updated_at"`
-	Rankings  []WebRankingEntry `json:"rankings"`
+	ContestID       string            `json:"contest_id"`
+	UpdatedAt       string            `json:"updated_at"`
+	Rankings        []WebRankingEntry `json:"rankings"`         // コンテスト時間内（本番）
+	UpsolveRankings []WebRankingEntry `json:"upsolve_rankings"` // 終了後（Upsolve含む）
 }
 
 // DBからWeb出力用のランキング配列（問題別AC状況付き）を生成する
-func buildWebRankingEntries(contestID string) ([]WebRankingEntry, error) {
-	participants, err := getContestRankingDB(contestID)
+func buildWebRankingEntries(contestID string, includeUpsolve bool) ([]WebRankingEntry, error) {
+	participants, err := getContestRankingDB(contestID, includeUpsolve)
 	if err != nil {
 		return nil, fmt.Errorf("ランキング取得失敗 (%s): %w", contestID, err)
 	}
 
-	acMap, err := getContestACRecordsDB(contestID)
+	acMap, err := getContestACRecordsDB(contestID, !includeUpsolve)
 	if err != nil {
 		return nil, fmt.Errorf("AC記録取得失敗 (%s): %w", contestID, err)
 	}
@@ -1067,18 +1093,20 @@ func buildWebRankingEntries(contestID string) ([]WebRankingEntry, error) {
 		if userACs, ok := acMap[p.UserID]; ok {
 			for probID, rec := range userACs {
 				solved[probID] = WebSolvedProblem{
-					Score:  rec.Score,
-					ACTime: rec.ACTime.Local().Format(time.RFC3339),
+					Score:     rec.Score,
+					ACTime:    rec.ACTime.Local().Format(time.RFC3339),
+					IsUpsolve: rec.IsUpsolve,
 				}
 			}
 		}
 
 		entries = append(entries, WebRankingEntry{
-			Rank:     idx + 1,
-			Username: p.Username,
-			Score:    p.Score,
-			LastAC:   lastACStr,
-			Solved:   solved,
+			Rank:           idx + 1,
+			Username:       p.Username,
+			Score:          p.Score,
+			LastAC:         lastACStr,
+			JoinedAfterEnd: p.JoinedAfterEnd,
+			Solved:         solved,
 		})
 	}
 	return entries, nil
@@ -1108,11 +1136,14 @@ func isRFC3339Equal(a, b string) bool {
 
 // 2つのランキング配列に齟齬がないか比較する (updated_at は比較対象外)
 func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
-	if len(a) != len(b) {
+	if a == nil || b == nil || len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i].Rank != b[i].Rank || a[i].Username != b[i].Username || a[i].Score != b[i].Score {
+		if a[i].Rank != b[i].Rank ||
+			a[i].Username != b[i].Username ||
+			a[i].Score != b[i].Score ||
+			a[i].JoinedAfterEnd != b[i].JoinedAfterEnd {
 			return false
 		}
 		if (a[i].LastAC == nil) != (b[i].LastAC == nil) {
@@ -1121,18 +1152,12 @@ func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 		if a[i].LastAC != nil && b[i].LastAC != nil && !isRFC3339Equal(*a[i].LastAC, *b[i].LastAC) {
 			return false
 		}
-
-		// 問題別AC情報 (solved) の比較
-		// 古いフォーマット (solved == nil) の場合も未出力とみなして再出力させる
-		if a[i].Solved == nil || b[i].Solved == nil {
-			return false
-		}
-		if len(a[i].Solved) != len(b[i].Solved) {
+		if a[i].Solved == nil || b[i].Solved == nil || len(a[i].Solved) != len(b[i].Solved) {
 			return false
 		}
 		for probID, sa := range a[i].Solved {
 			sb, ok := b[i].Solved[probID]
-			if !ok || sa.Score != sb.Score || !isRFC3339Equal(sa.ACTime, sb.ACTime) {
+			if !ok || sa.Score != sb.Score || sa.IsUpsolve != sb.IsUpsolve || !isRFC3339Equal(sa.ACTime, sb.ACTime) {
 				return false
 			}
 		}
@@ -1141,11 +1166,12 @@ func isRankingEntriesEqual(a, b []WebRankingEntry) bool {
 }
 
 // ランキング配列を ranking.json へ原子的に書き出す
-func writeWebContestRanking(contestID string, entries []WebRankingEntry) error {
+func writeWebContestRanking(contestID string, official, upsolve []WebRankingEntry) error {
 	payload := WebContestRanking{
-		ContestID: contestID,
-		UpdatedAt: time.Now().Local().Format(time.RFC3339),
-		Rankings:  entries,
+		ContestID:       contestID,
+		UpdatedAt:       time.Now().Local().Format(time.RFC3339),
+		Rankings:        official,
+		UpsolveRankings: upsolve,
 	}
 
 	dstContestDir := filepath.Join("..", "frontend", "public", "contests", contestID)
@@ -1171,11 +1197,15 @@ func exportContestRankingToWeb(contestID string) error {
 	if !isContestExists(contestID) {
 		return fmt.Errorf("コンテスト %s はDBに存在しません", contestID)
 	}
-	entries, err := buildWebRankingEntries(contestID)
+	official, err := buildWebRankingEntries(contestID, false)
 	if err != nil {
 		return err
 	}
-	return writeWebContestRanking(contestID, entries)
+	upsolve, err := buildWebRankingEntries(contestID, true)
+	if err != nil {
+		return err
+	}
+	return writeWebContestRanking(contestID, official, upsolve)
 }
 
 // Web公開済みの未確定コンテストを対象にランキングを更新する
@@ -1201,14 +1231,19 @@ func exportAllPublishedRankingsToWeb() error {
 			continue
 		}
 
-		latestEntries, err := buildWebRankingEntries(c.ID)
+		officialEntries, err := buildWebRankingEntries(c.ID, false)
 		if err != nil {
-			log.Printf("[ERROR] [EXPORT] コンテスト %s のランキング生成失敗: %v\n", c.ID, err)
+			log.Printf("[ERROR] [EXPORT] コンテスト %s の本番ランキング生成失敗: %v\n", c.ID, err)
+			continue
+		}
+		upsolveEntries, err := buildWebRankingEntries(c.ID, true)
+		if err != nil {
+			log.Printf("[ERROR] [EXPORT] コンテスト %s の終了後ランキング生成失敗: %v\n", c.ID, err)
 			continue
 		}
 
 		if !now.After(c.EndTime) {
-			if err := writeWebContestRanking(c.ID, latestEntries); err != nil {
+			if err := writeWebContestRanking(c.ID, officialEntries, upsolveEntries); err != nil {
 				log.Printf("[ERROR] [EXPORT] コンテスト %s のランキング出力失敗: %v\n", c.ID, err)
 				continue
 			}
@@ -1219,7 +1254,10 @@ func exportAllPublishedRankingsToWeb() error {
 		rankingPath := filepath.Join(dstContestDir, "ranking.json")
 		existing, err := readWebContestRanking(rankingPath)
 
-		if err == nil && existing.ContestID == c.ID && isRankingEntriesEqual(existing.Rankings, latestEntries) {
+		if err == nil &&
+			existing.ContestID == c.ID &&
+			isRankingEntriesEqual(existing.Rankings, officialEntries) &&
+			isRankingEntriesEqual(existing.UpsolveRankings, upsolveEntries) {
 			if err := setContestRankingFinalized(c.ID, true); err != nil {
 				log.Printf("[ERROR] [DB] コンテスト %s の確定フラグ更新失敗: %v\n", c.ID, err)
 				continue
@@ -1229,20 +1267,23 @@ func exportAllPublishedRankingsToWeb() error {
 			continue
 		}
 
-		log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s のランキングに齟齬を検出（または未出力）。最終データを書き出します。\n", c.ID)
-		if err := writeWebContestRanking(c.ID, latestEntries); err != nil {
+		log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s のランキングに更新を検出。最新データを書き出します。\n", c.ID)
+		if err := writeWebContestRanking(c.ID, officialEntries, upsolveEntries); err != nil {
 			log.Printf("[ERROR] [EXPORT] 終了済みコンテスト %s の最終ランキング出力失敗: %v\n", c.ID, err)
 			continue
 		}
 		updatedCount++
 
 		verified, err := readWebContestRanking(rankingPath)
-		if err == nil && verified.ContestID == c.ID && isRankingEntriesEqual(verified.Rankings, latestEntries) {
+		if err == nil &&
+			verified.ContestID == c.ID &&
+			isRankingEntriesEqual(verified.Rankings, officialEntries) &&
+			isRankingEntriesEqual(verified.UpsolveRankings, upsolveEntries) {
 			if err := setContestRankingFinalized(c.ID, true); err != nil {
 				log.Printf("[ERROR] [DB] コンテスト %s の確定フラグ更新失敗: %v\n", c.ID, err)
 				continue
 			}
-			log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s の最終ランキング同期を確認。次回以降スキップします。\n", c.ID)
+			log.Printf("[INFO] [EXPORT] 終了済みコンテスト %s のランキング同期を確認。次回以降スキップします。\n", c.ID)
 			finalizedCount++
 		}
 	}

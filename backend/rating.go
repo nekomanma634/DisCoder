@@ -13,7 +13,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-const initialInnerRating = 800.0
+const initialInnerRating = 600
 
 // 色レベル定義
 type ColorTier struct {
@@ -298,21 +298,42 @@ func clampFloat(v, minV, maxV float64) float64 {
 	return v
 }
 
+type userRatingState struct {
+	innerRating  float64
+	rating       int
+	maxRating    int
+	ratedMatches int
+}
+
+type ratingHistoryInsert struct {
+	contestID         string
+	userID            string
+	rank              int
+	participantsCount int
+	score             int
+	performance       int
+	oldRating         int
+	newRating         int
+	innerRating       float64
+	ratedAt           time.Time
+}
+
 // 終了済みの全コンテストを時系列順に処理し、全ユーザーのレーティングと履歴を再計算・保存する
-func recalculateAllRatings() error {
-	contests, err := getFinishedContestsChronological()
+func applyContestRatingToStates(c ContestBasicInfo, states map[string]*userRatingState) ([]ratingHistoryInsert, []string, error) {
+	participants, err := getContestRankingDB(c.ID, false)
 	if err != nil {
-		return fmt.Errorf("終了済みコンテスト取得失敗: %w", err)
+		return nil, nil, fmt.Errorf("コンテスト %s の本番ランキング取得失敗: %w", c.ID, err)
+	}
+	n := len(participants)
+	if n == 0 {
+		return nil, nil, nil
 	}
 
-	type userRatingState struct {
-		innerRating  float64
-		rating       int
-		maxRating    int
-		ratedMatches int
+	acMap, err := getContestACRecordsDB(c.ID, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("コンテスト %s の本番AC記録取得失敗: %w", c.ID, err)
 	}
 
-	states := make(map[string]*userRatingState)
 	getState := func(userID string) *userRatingState {
 		if st, ok := states[userID]; ok {
 			return st
@@ -322,117 +343,182 @@ func recalculateAllRatings() error {
 		return st
 	}
 
-	type historyInsert struct {
-		contestID         string
-		userID            string
-		rank              int
-		participantsCount int
-		score             int
-		performance       int
-		oldRating         int
-		newRating         int
-		innerRating       float64
-		ratedAt           time.Time
+	innerRatings := make([]float64, n)
+	for idx, p := range participants {
+		innerRatings[idx] = getState(p.UserID).innerRating
 	}
 
-	allHistory := make([]historyInsert, 0)
-	ratedContestIDs := make([]string, 0, len(contests))
-
-	for _, c := range contests {
-		participants, err := getContestRankingDB(c.ID)
-		if err != nil {
-			return fmt.Errorf("コンテスト %s のランキング取得失敗: %w", c.ID, err)
-		}
-		ratedContestIDs = append(ratedContestIDs, c.ID)
-		n := len(participants)
-		if n == 0 {
-			continue
-		}
-
-		acMap, err := getContestACRecordsDB(c.ID)
-		if err != nil {
-			return fmt.Errorf("コンテスト %s のAC記録取得失敗: %w", c.ID, err)
-		}
-
-		// コンテスト開始時点の参加者内部レート一覧を収集
-		innerRatings := make([]float64, n)
-		for idx, p := range participants {
-			innerRatings[idx] = getState(p.UserID).innerRating
-		}
-
-		// 問題一覧を取得し、AC率と参加者レート分布から各問題の難易度を推定
-		problems := loadContestProblems(c.ID, acMap)
-		for i := range problems {
-			acCount := 0
-			for _, p := range participants {
-				if userACs, ok := acMap[p.UserID]; ok {
-					if _, solved := userACs[problems[i].ID]; solved {
-						acCount++
-					}
+	problems := loadContestProblems(c.ID, acMap)
+	for i := range problems {
+		acCount := 0
+		for _, p := range participants {
+			if userACs, ok := acMap[p.UserID]; ok {
+				if _, solved := userACs[problems[i].ID]; solved {
+					acCount++
 				}
 			}
-			problems[i].Difficulty = estimateProblemDifficulty(innerRatings, acCount, problems[i].Score)
+		}
+		problems[i].Difficulty = estimateProblemDifficulty(innerRatings, acCount, problems[i].Score)
+	}
+
+	effRanks, dispRanks := computeEffectiveRanks(participants)
+
+	wRel := float64(n-1) / (float64(n-1) + 8.0)
+	contestWeight := float64(n) / (float64(n) + 4.0)
+
+	histories := make([]ratingHistoryInsert, 0, n)
+	touchedUsers := make([]string, 0, n)
+
+	for idx, p := range participants {
+		st := getState(p.UserID)
+		oldRating := st.rating
+		oldInner := st.innerRating
+		oldMatches := st.ratedMatches
+
+		relPerf := calcRelativePerformance(innerRatings, effRanks[idx])
+		var perf float64
+		if len(problems) > 0 {
+			probPerf := calcProblemPerformance(problems, acMap[p.UserID])
+			perf = wRel*relPerf + (1.0-wRel)*probPerf
+		} else {
+			perf = relPerf
+		}
+		perf = clampFloat(perf, -400.0, 3600.0)
+
+		baseAlpha := 1.0 / (math.Min(float64(oldMatches), 5.0)*0.6 + 2.0)
+		colorStab := getColorTier(oldRating, oldMatches).Stability
+		alpha := baseAlpha * contestWeight * colorStab
+
+		newInner := oldInner + alpha*(perf-oldInner)
+		newMatches := oldMatches + 1
+
+		// 灰(0-399)と茶(400-799)を明確に区別するための立ち上がり補正
+		// 初回平均パフォ(600) -> 214(灰)、2〜3回安定して解くと茶(400+)へ到達
+		newbiePenalty := 450.0 * math.Pow(0.55, float64(newMatches-1))
+		newRating := toPositiveRating(newInner - newbiePenalty)
+
+		st.innerRating = newInner
+		st.rating = newRating
+		st.ratedMatches = newMatches
+		if newRating > st.maxRating {
+			st.maxRating = newRating
 		}
 
-		effRanks, dispRanks := computeEffectiveRanks(participants)
+		touchedUsers = append(touchedUsers, p.UserID)
+		histories = append(histories, ratingHistoryInsert{
+			contestID:         c.ID,
+			userID:            p.UserID,
+			rank:              dispRanks[idx],
+			participantsCount: n,
+			score:             p.Score,
+			performance:       int(math.Round(perf)),
+			oldRating:         oldRating,
+			newRating:         newRating,
+			innerRating:       newInner,
+			ratedAt:           c.EndTime,
+		})
+	}
 
-		// 小・中規模向けパラメータ
-		// 1) 相対順位と問題ACの比率 (N=1 -> 0%, N=5 -> 33%, N=9 -> 50%, N=25 -> 75%)
-		wRel := float64(n-1) / (float64(n-1) + 8.0)
-		// 2) 参加人数による変動重み (N=2 -> 0.33, N=6 -> 0.60, N=16 -> 0.80)
-		contestWeight := float64(n) / (float64(n) + 4.0)
+	return histories, touchedUsers, nil
+}
 
-		for idx, p := range participants {
-			st := getState(p.UserID)
-			oldRating := st.rating
-			oldInner := st.innerRating
-			oldMatches := st.ratedMatches
+// 【通常運用・スケジューラ用】
+// 終了済みかつ未計算 (rating_calculated = 0) のコンテストのみを現在レートへ差分適用して確定する。
+// 既に確定済みの過去コンテスト・ユーザーレートには一切触れない。
+func calculatePendingRatings() (int, error) {
+	pendingContests, err := getUnratedFinishedContests()
+	if err != nil {
+		return 0, fmt.Errorf("未計算コンテスト取得失敗: %w", err)
+	}
+	if len(pendingContests) == 0 {
+		return 0, nil
+	}
 
-			relPerf := calcRelativePerformance(innerRatings, effRanks[idx])
-			var perf float64
-			if len(problems) > 0 {
-				probPerf := calcProblemPerformance(problems, acMap[p.UserID])
-				perf = wRel*relPerf + (1.0-wRel)*probPerf
-			} else {
-				perf = relPerf
-			}
-			perf = clampFloat(perf, -400.0, 3600.0)
-
-			// 参加回数と色レベルに応じた学習率（変動幅）の決定
-			baseAlpha := 1.0 / (math.Min(float64(oldMatches), 5.0)*0.6 + 2.0)
-			colorStab := getColorTier(oldRating, oldMatches).Stability
-			alpha := baseAlpha * contestWeight * colorStab
-
-			newInner := oldInner + alpha*(perf-oldInner)
-			newMatches := oldMatches + 1
-
-			// 初参加〜数回の立ち上がり補正（小・中規模向けに緩やかに収束）
-			newbiePenalty := 350.0 * math.Pow(0.6, float64(newMatches-1))
-			newRating := toPositiveRating(newInner - newbiePenalty)
-
-			st.innerRating = newInner
-			st.rating = newRating
-			st.ratedMatches = newMatches
-			if newRating > st.maxRating {
-				st.maxRating = newRating
-			}
-
-			allHistory = append(allHistory, historyInsert{
-				contestID:         c.ID,
-				userID:            p.UserID,
-				rank:              dispRanks[idx],
-				participantsCount: n,
-				score:             p.Score,
-				performance:       int(math.Round(perf)),
-				oldRating:         oldRating,
-				newRating:         newRating,
-				innerRating:       newInner,
-				ratedAt:           c.EndTime,
-			})
+	// 現在のDBから全ユーザーの最新レート状態を読み込む
+	dbUsers, err := getAllUsersFromDB()
+	if err != nil {
+		return 0, err
+	}
+	states := make(map[string]*userRatingState, len(dbUsers))
+	for _, u := range dbUsers {
+		inner := u.InnerRating
+		if u.RatedMatches == 0 {
+			inner = initialInnerRating
+		}
+		states[u.DiscordID] = &userRatingState{
+			innerRating:  inner,
+			rating:       u.Rating,
+			maxRating:    u.MaxRating,
+			ratedMatches: u.RatedMatches,
 		}
 	}
 
-	// トランザクションでDBを一括更新
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	for _, c := range pendingContests {
+		histories, touchedUsers, err := applyContestRatingToStates(c, states)
+		if err != nil {
+			return 0, err
+		}
+
+		for _, uid := range touchedUsers {
+			st := states[uid]
+			if _, err := tx.Exec(
+				`UPDATE users SET rating = ?, inner_rating = ?, max_rating = ?, rated_matches = ? WHERE discord_id = ?`,
+				st.rating, st.innerRating, st.maxRating, st.ratedMatches, uid,
+			); err != nil {
+				return 0, err
+			}
+		}
+
+		for _, h := range histories {
+			if _, err := tx.Exec(`
+				INSERT OR REPLACE INTO rating_history
+					(contest_id, user_id, rank, participants_count, score, performance, old_rating, new_rating, inner_rating, rated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				h.contestID, h.userID, h.rank, h.participantsCount, h.score,
+				h.performance, h.oldRating, h.newRating, h.innerRating, h.ratedAt,
+			); err != nil {
+				return 0, err
+			}
+		}
+
+		if _, err := tx.Exec(`UPDATE contests SET rating_calculated = 1 WHERE id = ?`, c.ID); err != nil {
+			return 0, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+
+	log.Printf("[INFO] [RATING] 新規終了コンテスト %d 件のレーティングを確定しました。\n", len(pendingContests))
+	return len(pendingContests), nil
+}
+
+// 【Admin手動 (/recalc_ratings) 用】
+// 計算式変更時などに全終了済みコンテストを本番記録のみで頭から再計算する
+func recalculateAllRatings() error {
+	contests, err := getFinishedContestsChronological()
+	if err != nil {
+		return fmt.Errorf("終了済みコンテスト取得失敗: %w", err)
+	}
+
+	states := make(map[string]*userRatingState)
+	allHistory := make([]ratingHistoryInsert, 0)
+
+	for _, c := range contests {
+		histories, _, err := applyContestRatingToStates(c, states)
+		if err != nil {
+			return err
+		}
+		allHistory = append(allHistory, histories...)
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -467,8 +553,8 @@ func recalculateAllRatings() error {
 		}
 	}
 
-	for _, cid := range ratedContestIDs {
-		if _, err := tx.Exec(`UPDATE contests SET rating_calculated = 1 WHERE id = ?`, cid); err != nil {
+	for _, c := range contests {
+		if _, err := tx.Exec(`UPDATE contests SET rating_calculated = 1 WHERE id = ?`, c.ID); err != nil {
 			return err
 		}
 	}
@@ -477,8 +563,22 @@ func recalculateAllRatings() error {
 		return err
 	}
 
-	log.Printf("[INFO] [RATING] レーティング再計算完了 (対象コンテスト: %d件, 計算ユーザー: %d名)\n", len(contests), len(states))
+	log.Printf("[INFO] [RATING] 全コンテストのレーティング再計算完了 (対象: %d件, 計算ユーザー: %d名)\n", len(contests), len(states))
 	return nil
+}
+
+func syncPendingRatingsAndExportUsers(s *discordgo.Session) error {
+	count, err := calculatePendingRatings()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return nil
+	}
+	if err := syncAllUserProfilesFromDiscord(s); err != nil {
+		log.Printf("[WARN] [PROFILE] 一部プロフィールの同期に失敗しました: %v\n", err)
+	}
+	return exportUsersToWeb()
 }
 
 // --- フロントエンド向け JSON エクスポート ---

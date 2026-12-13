@@ -25,6 +25,7 @@ type Submission struct {
 	DMChannelID string
 	SubmittedAt time.Time
 	IsTest      bool
+	IsUpsolve   bool
 	ContestID   string
 }
 
@@ -144,11 +145,15 @@ func judgeWorker(s *discordgo.Session, workerID int) {
 		resultMsg := fmt.Sprintf("%s✅ ジャッジ完了\n問題: `%s`\n結果: **%s**\n所要時間: %v", prefix, sub.ProblemID, result, duration)
 
 		if strings.HasPrefix(result, "AC") && sub.ContestID != "" && !sub.IsTest {
-			isFirst, addedScore, err := AddScoreIfFirstAC(sub.UserID, sub.ProblemID, sub.ContestID)
+			isFirst, addedScore, err := AddScoreIfFirstAC(sub.UserID, sub.ProblemID, sub.ContestID, sub.IsUpsolve, sub.SubmittedAt)
 			if err != nil {
 				log.Printf("[ERROR] [DB] スコア加算失敗: %v\n", err)
 			} else if isFirst {
-				resultMsg += fmt.Sprintf("\n\n🎉 **初AC！** コンテストスコアに **+%d点** 加算されました！", addedScore)
+				if sub.IsUpsolve {
+					resultMsg += fmt.Sprintf("\n\n📚 **終了後 初AC (Upsolve)！** 終了後ランキングに **+%d点** 記録されました。\n（※本番順位およびユーザーレーティングには影響しません）", addedScore)
+				} else {
+					resultMsg += fmt.Sprintf("\n\n🎉 **初AC！** コンテストスコアに **+%d点** 加算されました！", addedScore)
+				}
 			} else {
 				resultMsg += "\n\nℹ️ (この問題はすでにAC済みのため、スコア加算はありません)"
 			}
@@ -164,12 +169,12 @@ func judgeWorker(s *discordgo.Session, workerID int) {
 
 func runJudgeLogic(sub Submission) (string, string) {
 	ext := filepath.Ext(sub.Filename)
-	
+
 	problemDir := filepath.Join("problems", sub.ProblemID)
 	if sub.ContestID != "" {
 		problemDir = filepath.Join("contests", sub.ContestID, "problems", sub.ProblemID)
 	}
-	
+
 	inDir := filepath.Join(problemDir, "in")
 	outDir := filepath.Join(problemDir, "out")
 
@@ -213,8 +218,12 @@ func runJudgeLogic(sub Submission) (string, string) {
 	if err == nil {
 		json.Unmarshal(configData, &pConfig)
 	}
-	if pConfig.TimeLimit <= 0 { pConfig.TimeLimit = 2.0 }
-	if pConfig.MemoryLimit <= 0 { pConfig.MemoryLimit = 1024 }
+	if pConfig.TimeLimit <= 0 {
+		pConfig.TimeLimit = 2.0
+	}
+	if pConfig.MemoryLimit <= 0 {
+		pConfig.MemoryLimit = 1024
+	}
 
 	memoryLimitKB := pConfig.MemoryLimit * 1024
 	goTimeout := time.Duration((pConfig.TimeLimit + 1.0) * float64(time.Second))
@@ -225,8 +234,10 @@ func runJudgeLogic(sub Submission) (string, string) {
 	allAC := true
 
 	for _, file := range inFiles {
-		if !strings.HasSuffix(file.Name(), ".in") { continue }
-		
+		if !strings.HasSuffix(file.Name(), ".in") {
+			continue
+		}
+
 		baseName := strings.TrimSuffix(file.Name(), ".in")
 		inPath := filepath.Join(inDir, file.Name())
 		outPath := filepath.Join(outDir, baseName+".out")
@@ -240,7 +251,7 @@ func runJudgeLogic(sub Submission) (string, string) {
 
 		memFile := fmt.Sprintf("/tmp/mem_%s_%s_%s.txt", sub.UserID, sub.ProblemID, baseName)
 		runCmdWithLimit := fmt.Sprintf("ulimit -v %d; /usr/bin/time -f '%%M' -o %s timeout %f %s", memoryLimitKB, memFile, pConfig.TimeLimit, runCmd)
-		
+
 		inFile, _ := os.Open(inPath)
 		cmd := exec.Command("docker", "exec", "-i", sandboxContainer, "sh", "-c", runCmdWithLimit)
 		var outBuf bytes.Buffer
@@ -270,16 +281,20 @@ func runJudgeLogic(sub Submission) (string, string) {
 			}
 		}
 		inFile.Close()
-		
+
 		elapsedMs = time.Since(caseStart).Milliseconds()
-		if elapsedMs > maxTimeMs { maxTimeMs = elapsedMs }
+		if elapsedMs > maxTimeMs {
+			maxTimeMs = elapsedMs
+		}
 
 		memCmd := exec.Command("docker", "exec", sandboxContainer, "cat", memFile)
 		memOut, _ := memCmd.Output()
 		memKb, _ := strconv.ParseInt(strings.TrimSpace(string(memOut)), 10, 64)
-		if memKb > maxMemoryKB { maxMemoryKB = memKb }
+		if memKb > maxMemoryKB {
+			maxMemoryKB = memKb
+		}
 		memMb := float64(memKb) / 1024.0
-		
+
 		exec.Command("docker", "exec", sandboxContainer, "rm", "-f", memFile).Run()
 
 		if isIE {
@@ -319,10 +334,10 @@ func runJudgeLogic(sub Submission) (string, string) {
 func formatDetails(maxTimeMs int64, maxMemKB int64, limitTime float64, limitMem int, lines []string) string {
 	maxMemMB := float64(maxMemKB) / 1024.0
 	limitTimeMs := int64(limitTime * 1000)
-	
-	detailStr := fmt.Sprintf("⏱️ **実行時間**: `%d ms` / 制限 `%d ms`\n💾 **メモリ**: `%.1f MB` / 制限 `%d MB`\n**[テストケース詳細]**\n%s", 
+
+	detailStr := fmt.Sprintf("⏱️ **実行時間**: `%d ms` / 制限 `%d ms`\n💾 **メモリ**: `%.1f MB` / 制限 `%d MB`\n**[テストケース詳細]**\n%s",
 		maxTimeMs, limitTimeMs, maxMemMB, limitMem, strings.Join(lines, "\n"))
-	
+
 	if len(detailStr) > 1500 {
 		return detailStr[:1500] + "\n... (Discordの文字数制限のため以降省略)"
 	}

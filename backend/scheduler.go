@@ -294,18 +294,9 @@ func initScheduler(dg *discordgo.Session) {
 				log.Printf("[ERROR] [EXPORT] ランキング自動出力エラー: %v\n", err)
 			}
 
-			// 終了済みかつ未計算のコンテストがあれば自動でレート再計算＆ユーザー出力を実行
-			needCalc, err := hasUnratedFinishedContests()
-			if err != nil {
-				return err
-			}
-			if needCalc {
-				return syncRatingsAndExportUsers(s)
-			}
-			return nil
+			// コンテスト終了時に未確定分だけ1回レーティングを差分確定・出力する
+			return syncPendingRatingsAndExportUsers(s)
 		})
-	} else {
-		log.Println("[SCHEDULER] RANKING_UPDATE_INTERVAL が無効設定のため、ランキング自動出力をスキップしました。")
 	}
 
 	// 起動時に未出力ならユーザーJSONを初期化し、以降は6時間ごとにDiscordアイコン・表示名を最新化
