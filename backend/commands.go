@@ -8,52 +8,7 @@ import (
 
 func registerCommands(dg *discordgo.Session) {
 	commands := []*discordgo.ApplicationCommand{
-		{
-			Name:        "submit",
-			Description: "ソースコードを提出します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "problem",
-					Description: "提出先の問題ID (例: abc001_a)",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionAttachment,
-					Name:        "file",
-					Description: "提出するソースコード",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "contest",
-					Description: "参加中のコンテストID (コンテスト問題に提出する場合)",
-					Required:    true,
-				},
-			},
-		},
-		{
-			Name:        "test_problem",
-			Description: "【Admin専用】登録された問題のテストケースに対してコードを実行・検証します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "problem",
-					Description: "テストする問題ID",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionAttachment,
-					Name:        "file",
-					Description: "正解と想定されるソースコード",
-					Required:    true,
-				},
-			},
-		},
-		{
-			Name:        "hello",
-			Description: "BotとのDM（ダイレクトメッセージ）を開始します",
-		},
+		// --- 一般参加者向け ---
 		{
 			Name:        "register",
 			Description: "Discoderシステムにユーザー登録します",
@@ -63,8 +18,174 @@ func registerCommands(dg *discordgo.Session) {
 			Description: "自分の登録情報と現在の権限（ロール）を確認します",
 		},
 		{
-			Name:        "setrole",
-			Description: "【Admin専用】ユーザーの権限(staff等)を変更します",
+			Name:        "join_contest",
+			Description: "指定したコンテストに参加登録（エントリー）します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "参加するコンテストID (例: dbc001)",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "submit",
+			Description: "コンテストの問題にソースコードを提出します（終了後はUpsolve提出可）",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "提出先のコンテストID (例: dbc001)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "problem",
+					Description: "提出先の問題ID (例: dbc001_a)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "file",
+					Description: "提出するソースコード",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "contest_ranking",
+			Description: "コンテストの順位表を表示します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "順位表を見るコンテストID (例: dbc001)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "mode",
+					Description: "表示する順位表の種類（省略時は本番順位表）",
+					Required:    false,
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{Name: "コンテスト時間内（本番）", Value: "official"},
+						{Name: "終了後込み（Upsolve含む）", Value: "overall"},
+					},
+				},
+			},
+		},
+
+		// --- 運営 (Staff / Admin) 向け ---
+		{
+			Name:        "create_problem",
+			Description: "【Admin/Staff専用】新しい問題を作成・登録します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "name",
+					Description: "問題ID (半角英数字・アンダースコア。例: dbc001_a)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "title",
+					Description: "問題の表示名 (例: はじめての足し算)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "statement",
+					Description: "問題文ファイル (.md)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "testcases",
+					Description: "テストケース (.zip形式。中に in/ と out/ フォルダを含める)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "config",
+					Description: "問題の設定ファイル (.json形式 / 時間・メモリ制限・配点)",
+					Required:    false,
+				},
+			},
+		},
+		{
+			Name:        "list_problems",
+			Description: "【Admin/Staff専用】登録されている問題の一覧を表示します",
+		},
+		{
+			Name:        "add_problem",
+			Description: "【Admin/Staff専用】既存の問題を指定したコンテストに追加します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "problem",
+					Description: "追加する問題のID (例: dbc001_a)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "追加先のコンテストID (例: dbc001)",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "import_md",
+			Description: "【Admin/Staff専用】メタデータ付きMarkdownからコンテストや問題を自動構築します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "file",
+					Description: "メタデータを含むMarkdownファイル (.md)",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "publish_contest",
+			Description: "【Admin/Staff専用】指定したコンテストの問題・順位表をWebサイトに公開・更新します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "公開・更新するコンテストID (例: dbc001)",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "recalc_ratings",
+			Description: "【Admin/Staff専用】全終了コンテストのレートを最初から再計算し、ユーザー情報をWeb同期します",
+		},
+
+		// --- 管理者 (Admin) 専用 ---
+		{
+			Name:        "test_problem",
+			Description: "【Admin専用】問題のテストケースに対してコードを検証実行します（順位・レートに無影響）",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "problem",
+					Description: "検証する問題ID",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "file",
+					Description: "想定解などのソースコード",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "set_role",
+			Description: "【Admin専用】ユーザーの権限 (admin / staff / user) を変更します",
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type:        discordgo.ApplicationCommandOptionUser,
@@ -86,59 +207,6 @@ func registerCommands(dg *discordgo.Session) {
 			},
 		},
 		{
-			Name:        "create_problem",
-			Description: "【Admin/Staff専用】新しい問題を作成・登録します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "name",
-					Description: "問題ID (半角英数字のみ。例: abc001_a)",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "title",
-					Description: "問題の表示名 (例: はじめての足し算)",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionAttachment,
-					Name:        "statement",
-					Description: "問題文ファイル (.md)",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionAttachment,
-					Name:        "testcases",
-					Description: "テストケース (.zip形式。中に in/ と out/ フォルダを含める)",
-					Required:    true,
-				},
-				// --- 今回追加した config オプション ---
-				{
-					Type:        discordgo.ApplicationCommandOptionAttachment,
-					Name:        "config",
-					Description: "問題の設定ファイル (.json形式 / 時間・メモリ制限)",
-					Required:    false, // 必須ではない（未指定時はデフォルト値を使用）
-				},
-			},
-		},
-		{
-			Name:        "problems",
-			Description: "【Admin/Staff専用】登録されている問題の一覧を確認します",
-		},
-		{
-			Name:        "show_problem",
-			Description: "【Admin/Staff専用】登録されている問題の本文(.md)を表示します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "name",
-					Description: "表示する問題ID (例: abc001_a)",
-					Required:    true,
-				},
-			},
-		},
-		{
 			Name:        "sandbox",
 			Description: "【Admin専用】ジャッジ用サンドボックスコンテナの管理を行います",
 			Options: []*discordgo.ApplicationCommandOption{
@@ -156,94 +224,13 @@ func registerCommands(dg *discordgo.Session) {
 				},
 			},
 		},
-		{
-			Name:        "upload_doc",
-			Description: "【Admin/Staff専用】MDファイルをアップロードし、コンテストや問題を自動構築します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionAttachment,
-					Name:        "file",
-					Description: "メタデータを含むMarkdownファイル (.md)",
-					Required:    true,
-				},
-			},
-		},
-		{
-			Name:        "copy_problem",
-			Description: "【Admin/Staff専用】既存の問題を指定したコンテストにコピー(追加)します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "problem",
-					Description: "コピーする問題のID (例: abc001_a)",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "contest",
-					Description: "コピー先のコンテストID (例: dbc001)",
-					Required:    true,
-				},
-			},
-		},
-		{
-			Name:        "join_contest",
-			Description: "指定したコンテストに参加登録(エントリー)します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "contest",
-					Description: "参加するコンテストID (例: dbc001)",
-					Required:    true,
-				},
-			},
-		},
-		{
-			Name:        "contest_ranking",
-			Description: "コンテストの参加者一覧と現在のランキング(順位表)を表示します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "contest",
-					Description: "ランキングを見るコンテストID (例: dbc001)",
-					Required:    true,
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "mode",
-					Description: "表示する順位表の種類 (省略時は本番順位表)",
-					Required:    false,
-					Choices: []*discordgo.ApplicationCommandOptionChoice{
-						{Name: "コンテスト時間内（本番）", Value: "official"},
-						{Name: "終了後込み（Upsolve含む）", Value: "overall"},
-					},
-				},
-			},
-		},
-		{
-			Name:        "export_web",
-			Description: "【Admin/Staff専用】フロントエンド(Web)用に指定したコンテストのデータを抽出出力します",
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "contest",
-					Description: "出力するコンテストID (例: dbc001)",
-					Required:    true,
-				},
-			},
-		},
-		{
-			Name:        "recalc_ratings",
-			Description: "【Admin/Staff専用】全ユーザーのレーティング再計算とプロフィール(アイコン等)のWeb出力を行います",
-		},
 	}
 
-	for _, cmd := range commands {
-		if _, err := dg.ApplicationCommandCreate(dg.State.User.ID, "", cmd); err != nil {
-			log.Panicf("スラッシュコマンド '%s' の作成に失敗しました: %v", cmd.Name, err)
-		}
+	// 旧コマンド・削除済みコマンドを Discord 側からも自動削除するため一括上書きする
+	if _, err := dg.ApplicationCommandBulkOverwrite(dg.State.User.ID, "", commands); err != nil {
+		log.Panicf("スラッシュコマンドの一括登録に失敗しました: %v", err)
 	}
-	log.Println("スラッシュコマンドの登録が完了しました。")
+	log.Printf("スラッシュコマンド %d 件の同期が完了しました。\n", len(commands))
 }
 
 func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -270,37 +257,36 @@ func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	}(user)
 
 	switch data.Name {
-	case "hello":
-		handleHello(s, i, user, dmChannel.ID)
-	case "submit":
-		handleSubmit(s, i, user, dmChannel.ID, data)
-	case "test_problem":
-		handleTestProblem(s, i, user, dmChannel.ID, data)
+	// 一般参加者向け
 	case "register":
 		handleRegister(s, i, user, data)
 	case "profile":
 		handleProfile(s, i, user)
-	case "setrole":
-		handleSetRole(s, i, user, data)
-	case "create_problem":
-		handleCreateProblem(s, i, user, data)
-	case "problems":
-		handleProblems(s, i, user)
-	case "show_problem":
-		handleShowProblem(s, i, user, data)
-	case "sandbox":
-		handleSandbox(s, i, user, data)
-	case "upload_doc":
-		handleUploadDoc(s, i, user, data)
-	case "copy_problem":
-		handleCopyProblem(s, i, user, data)
 	case "join_contest":
 		handleJoinContest(s, i, user, data)
+	case "submit":
+		handleSubmit(s, i, user, dmChannel.ID, data)
 	case "contest_ranking":
 		handleContestRanking(s, i, user, data)
-	case "export_web":
+
+	// 運営・管理者向け
+	case "create_problem":
+		handleCreateProblem(s, i, user, data)
+	case "list_problems":
+		handleProblems(s, i, user)
+	case "add_problem":
+		handleCopyProblem(s, i, user, data)
+	case "import_md":
+		handleUploadDoc(s, i, user, data)
+	case "publish_contest":
 		handleExportWeb(s, i, user, data)
 	case "recalc_ratings":
 		handleRecalcRatings(s, i, user)
+	case "test_problem":
+		handleTestProblem(s, i, user, dmChannel.ID, data)
+	case "set_role":
+		handleSetRole(s, i, user, data)
+	case "sandbox":
+		handleSandbox(s, i, user, data)
 	}
 }

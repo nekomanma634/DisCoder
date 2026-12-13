@@ -15,19 +15,6 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-func handleHello(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, dmChannelID string) {
-	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{
-			Content: "DMにメッセージを送信しました！確認してください。",
-			Flags:   discordgo.MessageFlagsEphemeral,
-		},
-	})
-
-	greetingMsg := fmt.Sprintf("こんにちは、%sさん！\nDiscoderのコンテストシステムへようこそ。\nコードを提出する際は、このDMで `/submit` と入力するか、サーバーのチャンネルで実行してください！", user.Username)
-	s.ChannelMessageSend(dmChannelID, greetingMsg)
-}
-
 func handleSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, dmChannelID string, data discordgo.ApplicationCommandInteractionData) {
 	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
@@ -432,56 +419,6 @@ func handleProblems(s *discordgo.Session, i *discordgo.InteractionCreate, user *
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{
 			Embeds: []*discordgo.MessageEmbed{&embed},
-			Flags:  discordgo.MessageFlagsEphemeral,
-		},
-	})
-}
-
-func handleShowProblem(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, data discordgo.ApplicationCommandInteractionData) {
-	// 1. 権限チェック (Admin または Staff のみ)
-	role, isReg, err := getUserRole(user.ID)
-	if err != nil || !isReg || (role != "admin" && role != "staff") {
-		respondEphemeral(s, i, "⛔ 権限がありません。このコマンドは Admin または Staff 専用です。")
-		return
-	}
-
-	problemName := data.Options[0].StringValue()
-
-	// 2. 問題の存在チェック
-	if !isProblemExists(problemName) {
-		respondEphemeral(s, i, fmt.Sprintf("エラー: 問題 `%s` は登録されていません。", problemName))
-		return
-	}
-
-	// 3. ファイルの読み込み
-	filePath := filepath.Join("problems", problemName, "statement.md")
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		log.Println("ファイル読み込みエラー:", err)
-		respondEphemeral(s, i, "サーバーエラー: 問題文ファイルの読み込みに失敗しました。")
-		return
-	}
-
-	// 4. 文字数制限のハンドリング (DiscordのEmbed Descriptionは最大4096文字)
-	textRune := []rune(string(content))
-	var displayText string
-	if len(textRune) > 4000 {
-		displayText = string(textRune[:4000]) + "\n\n... (文字数制限のため省略)"
-	} else {
-		displayText = string(textRune)
-	}
-
-	// 5. Embed形式で表示
-	embed := &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("📝 問題: %s", problemName),
-		Description: displayText,
-		Color:       0x2ECC71, // 緑色
-	}
-
-	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{
-			Embeds: []*discordgo.MessageEmbed{embed},
 			Flags:  discordgo.MessageFlagsEphemeral,
 		},
 	})
