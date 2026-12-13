@@ -66,6 +66,10 @@ func main() {
 	// 時間経過コールバック用スケジューラの起動
 	initScheduler(dg)
 
+	if err := exportSupportedLanguagesToWeb(); err != nil {
+		log.Printf("[ERROR] [EXPORT] 対応言語設定の出力に失敗しました: %v\n", err)
+	}
+
 	fmt.Println("Botが起動しました！終了するには CTRL-C を押してください。")
 
 	sc := make(chan os.Signal, 1)
