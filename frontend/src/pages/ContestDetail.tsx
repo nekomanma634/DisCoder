@@ -98,7 +98,7 @@ export default function ContestDetail() {
           variant="outlined"
           color="primary"
         >
-          🏆 順位表を見る
+          順位表を見る
         </Button>
       </Box>
 
@@ -125,7 +125,7 @@ export default function ContestDetail() {
       <Card elevation={2}>
         <CardContent sx={{ p: 4 }}>
           <Typography variant="h6" fontWeight="bold" gutterBottom>
-            📝 問題一覧
+            問題一覧
           </Typography>
           <Divider sx={{ mb: 2 }} />
 

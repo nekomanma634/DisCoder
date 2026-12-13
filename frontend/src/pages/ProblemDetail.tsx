@@ -12,8 +12,10 @@ import {
   Typography,
   Chip,
   Divider,
+  Tooltip,
 } from '@mui/material';
 import MarkdownRenderer from '../components/MarkdownRenderer';
+import CopyableCodeBlock from '../components/CopyableCodeBlock';
 
 interface ProblemConfig {
   time_limit: number;
@@ -30,6 +32,18 @@ export default function ProblemDetail() {
   const [config, setConfig] = useState<ProblemConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [tabIndex, setTabIndex] = useState(0);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const submitCommand = `/submit contest:${contestId} problem:${taskId}`;
+
+  const handleCopy = (key: string, text: string) => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1500);
+    });
+  };
 
   useEffect(() => {
     if (!contestId || !taskId) return;
@@ -119,12 +133,11 @@ export default function ProblemDetail() {
             <Typography variant="body1" gutterBottom>
               Discordのコマンドでコードを提出してください：
             </Typography>
-            <Box
-              component="pre"
-              sx={{ p: 2, bgcolor: '#1e1e1e', color: '#fff', borderRadius: 1, overflowX: 'auto' }}
-            >
-              {`/submit contest:${contestId} problem:${taskId} file:<ソースコード>`}
-            </Box>
+            <CopyableCodeBlock
+              code={`/submit contest:${contestId} problem:${taskId} file:<ソースコード>`}
+              copyText={`/submit contest:${contestId} problem:${taskId}`}
+              variant="dark"
+            />
           </CardContent>
         </Card>
       )}
