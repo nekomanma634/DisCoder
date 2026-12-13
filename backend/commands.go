@@ -208,6 +208,16 @@ func registerCommands(dg *discordgo.Session) {
 					Description: "ランキングを見るコンテストID (例: dbc001)",
 					Required:    true,
 				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "mode",
+					Description: "表示する順位表の種類 (省略時は本番順位表)",
+					Required:    false,
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{Name: "コンテスト時間内（本番）", Value: "official"},
+						{Name: "終了後込み（Upsolve含む）", Value: "overall"},
+					},
+				},
 			},
 		},
 		{

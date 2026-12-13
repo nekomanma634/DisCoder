@@ -192,10 +192,14 @@ func getContestTimes(contestID string) (time.Time, time.Time, error) {
 	return startTime, endTime, err
 }
 
-// コンテスト参加の登録
-func joinContestDB(contestID, userID string) error {
-	insertSQL := `INSERT INTO contest_participants (contest_id, user_id, score, joined_at) VALUES (?, ?, 0, ?)`
-	_, err := db.Exec(insertSQL, contestID, userID, time.Now())
+// コンテスト参加の登録 (joinedAfterEnd=true は終了後のUpsolve参加)
+func joinContestDB(contestID, userID string, joinedAfterEnd bool) error {
+	flag := 0
+	if joinedAfterEnd {
+		flag = 1
+	}
+	insertSQL := `INSERT INTO contest_participants (contest_id, user_id, score, upsolve_score, joined_after_end, joined_at) VALUES (?, ?, 0, 0, ?, ?)`
+	_, err := db.Exec(insertSQL, contestID, userID, flag, time.Now())
 	return err
 }
 
@@ -208,11 +212,12 @@ func isUserJoinedContest(contestID, userID string) bool {
 
 // ランキング取得用の構造体
 type ContestParticipant struct {
-	UserID   string
-	Username string
-	Score    int
-	JoinedAt time.Time
-	LastAC   *time.Time
+	UserID         string
+	Username       string
+	Score          int
+	JoinedAt       time.Time
+	LastAC         *time.Time
+	JoinedAfterEnd bool
 }
 
 // SQLiteの日時文字列を安全に time.Time へパースする共通ヘルパー
@@ -233,26 +238,58 @@ func parseSQLiteTime(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// コンテストのランキングを取得する (スコア降順、同点は最終初AC時刻の昇順)
-func getContestRankingDB(contestID string) ([]ContestParticipant, error) {
-	query := `
-		SELECT 
-			cp.user_id,
-			u.username, 
-			cp.score, 
-			cp.joined_at,
-			MAX(ar.ac_time) as last_ac
-		FROM contest_participants cp
-		JOIN users u ON cp.user_id = u.discord_id
-		LEFT JOIN ac_records ar ON cp.contest_id = ar.contest_id AND cp.user_id = ar.user_id
-		WHERE cp.contest_id = ?
-		GROUP BY cp.user_id, u.username, cp.score, cp.joined_at
-		ORDER BY 
-			cp.score DESC, 
-			CASE WHEN MAX(ar.ac_time) IS NULL THEN 1 ELSE 0 END ASC,
-			MAX(ar.ac_time) ASC, 
-			cp.joined_at ASC
-	`
+// コンテストのランキングを取得する
+// includeUpsolve=false: コンテスト時間内（本番）のみの順位表
+// includeUpsolve=true : 終了後のUpsolve提出・終了後参加者も含めた順位表
+func getContestRankingDB(contestID string, includeUpsolve bool) ([]ContestParticipant, error) {
+	var query string
+	if !includeUpsolve {
+		query = `
+			SELECT 
+				cp.user_id,
+				u.username, 
+				cp.score, 
+				cp.joined_at,
+				MAX(ar.ac_time) as last_ac,
+				cp.joined_after_end
+			FROM contest_participants cp
+			JOIN users u ON cp.user_id = u.discord_id
+			LEFT JOIN ac_records ar
+				ON cp.contest_id = ar.contest_id
+				AND cp.user_id = ar.user_id
+				AND ar.is_upsolve = 0
+			WHERE cp.contest_id = ? AND cp.joined_after_end = 0
+			GROUP BY cp.user_id, u.username, cp.score, cp.joined_at, cp.joined_after_end
+			ORDER BY 
+				cp.score DESC, 
+				CASE WHEN MAX(ar.ac_time) IS NULL THEN 1 ELSE 0 END ASC,
+				MAX(ar.ac_time) ASC, 
+				cp.joined_at ASC
+		`
+	} else {
+		query = `
+			SELECT 
+				cp.user_id,
+				u.username, 
+				(cp.score + cp.upsolve_score) as total_score, 
+				cp.joined_at,
+				MAX(ar.ac_time) as last_ac,
+				cp.joined_after_end
+			FROM contest_participants cp
+			JOIN users u ON cp.user_id = u.discord_id
+			LEFT JOIN ac_records ar
+				ON cp.contest_id = ar.contest_id
+				AND cp.user_id = ar.user_id
+			WHERE cp.contest_id = ?
+			GROUP BY cp.user_id, u.username, cp.score, cp.upsolve_score, cp.joined_at, cp.joined_after_end
+			ORDER BY 
+				(cp.score + cp.upsolve_score) DESC, 
+				CASE WHEN MAX(ar.ac_time) IS NULL THEN 1 ELSE 0 END ASC,
+				MAX(ar.ac_time) ASC, 
+				cp.joined_at ASC
+		`
+	}
+
 	rows, err := db.Query(query, contestID)
 	if err != nil {
 		return nil, err
@@ -263,10 +300,12 @@ func getContestRankingDB(contestID string) ([]ContestParticipant, error) {
 	for rows.Next() {
 		var p ContestParticipant
 		var lastACStr *string
+		var joinedAfterEndInt int
 
-		if err := rows.Scan(&p.UserID, &p.Username, &p.Score, &p.JoinedAt, &lastACStr); err != nil {
+		if err := rows.Scan(&p.UserID, &p.Username, &p.Score, &p.JoinedAt, &lastACStr, &joinedAfterEndInt); err != nil {
 			return nil, err
 		}
+		p.JoinedAfterEnd = joinedAfterEndInt == 1
 
 		if lastACStr != nil {
 			if parsedTime, ok := parseSQLiteTime(*lastACStr); ok {
@@ -279,48 +318,74 @@ func getContestRankingDB(contestID string) ([]ContestParticipant, error) {
 	return participants, nil
 }
 
-func AddScoreIfFirstAC(userID, problemID, contestID string) (bool, int, error) {
+// 初AC時にスコアとAC記録を保存する
+// isUpsolve=false: 本番スコア (score) に加算
+// isUpsolve=true : 終了後スコア (upsolve_score) に加算（本番スコア・ユーザーレートには影響させない）
+func AddScoreIfFirstAC(userID, problemID, contestID string, isUpsolve bool, submittedAt time.Time) (bool, int, error) {
 	if contestID == "" {
 		return false, 0, nil
 	}
 
-	// 1. すでにこのコンテストでAC済みかチェック
+	// 1. すでにこのコンテストでAC済みかチェック（本番でAC済みなら終了後の再ACも加算しない）
 	var dummy string
 	err := db.QueryRow("SELECT user_id FROM ac_records WHERE user_id = ? AND problem_id = ? AND contest_id = ?", userID, problemID, contestID).Scan(&dummy)
 	if err == nil {
-		return false, 0, nil // 既にAC済みなのでスコア加算なし
+		return false, 0, nil
 	}
 
 	// 2. 問題の配点を取得
 	var score int
 	err = db.QueryRow("SELECT score FROM problems WHERE name = ?", problemID).Scan(&score)
 	if err != nil {
-		score = 100 // 万が一DBに配点がない場合のフェイルセーフ
+		score = 100
 	}
 
-	// 3. トランザクションで安全にスコア加算とAC記録を同時に行う
+	// 3. トランザクションでスコア加算・AC記録・ranking_finalized解除を実行
+	//    (rating_calculated は意図的に変更しないため、確定済みユーザーレートは変動しない)
 	tx, err := db.Begin()
 	if err != nil {
 		return false, 0, err
 	}
 	defer tx.Rollback()
 
-	_, err = tx.Exec("UPDATE contest_participants SET score = score + ? WHERE contest_id = ? AND user_id = ?", score, contestID, userID)
+	if isUpsolve {
+		// 終了後に未登録だった場合は joined_after_end=1 で自動登録
+		_, err = tx.Exec(`
+			INSERT INTO contest_participants (contest_id, user_id, score, upsolve_score, joined_after_end, joined_at)
+			VALUES (?, ?, 0, ?, 1, ?)
+			ON CONFLICT(contest_id, user_id) DO UPDATE SET upsolve_score = upsolve_score + excluded.upsolve_score
+		`, contestID, userID, score, submittedAt)
+		if err != nil {
+			return false, 0, err
+		}
+	} else {
+		_, err = tx.Exec("UPDATE contest_participants SET score = score + ? WHERE contest_id = ? AND user_id = ?", score, contestID, userID)
+		if err != nil {
+			return false, 0, err
+		}
+	}
+
+	upsolveFlag := 0
+	if isUpsolve {
+		upsolveFlag = 1
+	}
+	_, err = tx.Exec(
+		"INSERT INTO ac_records (user_id, problem_id, contest_id, ac_time, is_upsolve) VALUES (?, ?, ?, ?, ?)",
+		userID, problemID, contestID, submittedAt, upsolveFlag,
+	)
 	if err != nil {
 		return false, 0, err
 	}
 
-	_, err = tx.Exec("INSERT INTO ac_records (user_id, problem_id, contest_id, ac_time) VALUES (?, ?, ?, ?)", userID, problemID, contestID, time.Now())
-	if err != nil {
-		return false, 0, err
-	}
-
+	// ranking.json を次回同期で更新するため確定フラグのみ解除
 	_, err = tx.Exec("UPDATE contests SET ranking_finalized = 0 WHERE id = ?", contestID)
 	if err != nil {
 		return false, 0, err
 	}
 
-	tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, 0, err
+	}
 	return true, score, nil
 }
 
@@ -411,20 +476,26 @@ type ContestACRecord struct {
 	ProblemID string
 	Score     int
 	ACTime    time.Time
+	IsUpsolve bool
 }
 
-// 指定コンテストの全AC記録を userID -> problemID -> ContestACRecord のマップで返す
-func getContestACRecordsDB(contestID string) (map[string]map[string]ContestACRecord, error) {
+// 指定コンテストのAC記録を取得する (officialOnly=true の場合は時間内ACのみ)
+func getContestACRecordsDB(contestID string, officialOnly bool) (map[string]map[string]ContestACRecord, error) {
 	query := `
 		SELECT 
 			ar.user_id,
 			ar.problem_id,
 			COALESCE(p.score, 100) as score,
-			ar.ac_time
+			ar.ac_time,
+			ar.is_upsolve
 		FROM ac_records ar
 		LEFT JOIN problems p ON ar.problem_id = p.name
 		WHERE ar.contest_id = ?
 	`
+	if officialOnly {
+		query += " AND ar.is_upsolve = 0"
+	}
+
 	rows, err := db.Query(query, contestID)
 	if err != nil {
 		return nil, err
@@ -434,8 +505,8 @@ func getContestACRecordsDB(contestID string) (map[string]map[string]ContestACRec
 	records := make(map[string]map[string]ContestACRecord)
 	for rows.Next() {
 		var userID, problemID, acTimeStr string
-		var score int
-		if err := rows.Scan(&userID, &problemID, &score, &acTimeStr); err != nil {
+		var score, isUpsolveInt int
+		if err := rows.Scan(&userID, &problemID, &score, &acTimeStr, &isUpsolveInt); err != nil {
 			return nil, err
 		}
 
@@ -451,6 +522,7 @@ func getContestACRecordsDB(contestID string) (map[string]map[string]ContestACRec
 			ProblemID: problemID,
 			Score:     score,
 			ACTime:    acTime,
+			IsUpsolve: isUpsolveInt == 1,
 		}
 	}
 	return records, nil
@@ -505,6 +577,9 @@ func ensureRatingColumns() error {
 		{"users", "max_rating", "ALTER TABLE users ADD COLUMN max_rating INTEGER NOT NULL DEFAULT 0"},
 		{"users", "rated_matches", "ALTER TABLE users ADD COLUMN rated_matches INTEGER NOT NULL DEFAULT 0"},
 		{"contests", "rating_calculated", "ALTER TABLE contests ADD COLUMN rating_calculated INTEGER NOT NULL DEFAULT 0"},
+		{"contest_participants", "upsolve_score", "ALTER TABLE contest_participants ADD COLUMN upsolve_score INTEGER NOT NULL DEFAULT 0"},
+		{"contest_participants", "joined_after_end", "ALTER TABLE contest_participants ADD COLUMN joined_after_end INTEGER NOT NULL DEFAULT 0"},
+		{"ac_records", "is_upsolve", "ALTER TABLE ac_records ADD COLUMN is_upsolve INTEGER NOT NULL DEFAULT 0"},
 	}
 
 	for _, m := range migrations {
@@ -682,4 +757,31 @@ func getUserRatingHistory(userID string) ([]RatingHistoryRecord, error) {
 		history = append(history, h)
 	}
 	return history, nil
+}
+
+// 終了済みかつ未レート計算 (rating_calculated = 0) のコンテストを終了時刻の古い順に取得する
+func getUnratedFinishedContests() ([]ContestBasicInfo, error) {
+	rows, err := db.Query(`
+		SELECT id, title, start_time, end_time
+		FROM contests
+		WHERE rating_calculated = 0
+		ORDER BY end_time ASC, start_time ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	now := time.Now()
+	var list []ContestBasicInfo
+	for rows.Next() {
+		var c ContestBasicInfo
+		if err := rows.Scan(&c.ID, &c.Title, &c.StartTime, &c.EndTime); err != nil {
+			return nil, err
+		}
+		if now.After(c.EndTime) {
+			list = append(list, c)
+		}
+	}
+	return list, nil
 }
