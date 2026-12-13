@@ -42,7 +42,46 @@ interface UsersIndexData {
   users: UserSummary[];
 }
 
-type GuideKey = 'howto' | 'commands' | 'hosting' | 'rating' | 'rules' | null;
+type GuideKey = 'howto' | 'commands' | 'hosting' | 'languages' | 'rating' | 'rules' | null;
+
+interface RawLanguageConfig {
+  package?: string;
+  check_cmd?: string;
+  version_cmd?: string;
+  compile_cmd?: string;
+  run_cmd?: string;
+}
+
+interface LanguageEntry {
+  ext: string;
+  name: string;
+  runtime: string;
+  compileCmd: string;
+  runCmd: string;
+}
+
+const LANGUAGE_NAME_MAP: Record<string, string> = {
+  '.cpp': 'C++',
+  '.py': 'Python 3',
+  '.pypy': 'PyPy 3',
+  '.rs': 'Rust',
+  '.java': 'Java',
+  '.go': 'Go',
+  '.c': 'C',
+  '.cs': 'C#',
+  '.js': 'JavaScript',
+  '.rb': 'Ruby',
+};
+
+function parseLanguagesJson(raw: Record<string, RawLanguageConfig>): LanguageEntry[] {
+  return Object.entries(raw).map(([ext, cfg]) => ({
+    ext,
+    name: LANGUAGE_NAME_MAP[ext] || cfg.package || ext,
+    runtime: cfg.check_cmd || cfg.package || '-',
+    compileCmd: (cfg.compile_cmd || '').replace('/host/{filepath}', '<source>'),
+    runCmd: (cfg.run_cmd || '').replace('/host/{filepath}', '<source>'),
+  }));
+}
 
 interface AnnouncementItem {
   id: string;
@@ -337,6 +376,7 @@ export default function Home() {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementItem | null>(null);
   const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
+  const [languages, setLanguages] = useState<LanguageEntry[]>([]);
 
   useEffect(() => {
     const baseUrl = import.meta.env.BASE_URL;
@@ -369,11 +409,21 @@ export default function Home() {
       .then((data) => (Array.isArray(data) ? [] : data.announcements || []))
       .catch(() => []);
 
-    Promise.all([fetchContests, fetchUsers, fetchAnnouncements])
-      .then(([contestList, userList, announcementList]) => {
+      const fetchLanguages = fetch(`${baseUrl}languages.json${cacheBust}`)
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || ct.includes('text/html')) return {};
+        return res.json() as Promise<Record<string, RawLanguageConfig>>;
+      })
+      .then((data) => (data && !Array.isArray(data) ? parseLanguagesJson(data) : []))
+      .catch(() => []);
+
+    Promise.all([fetchContests, fetchUsers, fetchAnnouncements, fetchLanguages])
+      .then(([contestList, userList, announcementList, languageList]) => {
         setContests(contestList);
         setUsers(userList);
         setAnnouncements(announcementList);
+        setLanguages(languageList);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -783,6 +833,90 @@ export default function Home() {
             )}
           </Panel>
 
+          {/* 対応言語 */}
+          <Panel
+            title={`対応言語 (${languages.length})`}
+            action={
+              languages.length > 0 ? (
+                <Typography
+                  component="button"
+                  type="button"
+                  onClick={() => setOpenGuide('languages')}
+                  variant="caption"
+                  sx={{
+                    border: 0,
+                    p: 0,
+                    bgcolor: 'transparent',
+                    cursor: 'pointer',
+                    color: '#0969da',
+                    '&:hover': { textDecoration: 'underline' },
+                  }}
+                >
+                  詳細
+                </Typography>
+              ) : undefined
+            }
+          >
+            {loading ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', py: 2.5 }}>
+                <CircularProgress size={20} />
+              </Box>
+            ) : languages.length === 0 ? (
+              <Typography variant="body2" sx={{ px: 2, py: 2, color: '#57606a' }}>
+                対応言語情報がありません。
+              </Typography>
+            ) : (
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                }}
+              >
+                {languages.map((lang, idx) => {
+                  const isLastRow = idx >= languages.length - (languages.length % 2 === 0 ? 2 : 1);
+                  return (
+                    <Box
+                      key={lang.ext}
+                      onClick={() => setOpenGuide('languages')}
+                      sx={{
+                        px: 1.5,
+                        py: 0.9,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 0.75,
+                        cursor: 'pointer',
+                        borderBottom: isLastRow ? 'none' : '1px solid #eaeef2',
+                        borderRight: idx % 2 === 0 ? '1px solid #eaeef2' : 'none',
+                        '&:hover': { bgcolor: '#f6f8fa' },
+                      }}
+                    >
+                      <Typography variant="body2" noWrap sx={{ fontWeight: 600, color: '#24292f', fontSize: '0.82rem' }}>
+                        {lang.name}
+                      </Typography>
+                      <Box
+                        component="code"
+                        sx={{
+                          px: 0.6,
+                          py: 0.05,
+                          borderRadius: 0.75,
+                          bgcolor: '#f6f8fa',
+                          border: '1px solid #d0d7de',
+                          fontFamily: 'monospace',
+                          fontSize: '0.72rem',
+                          color: '#57606a',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {lang.ext}
+                      </Box>
+                    </Box>
+                  );
+                })}
+              </Box>
+            )}
+          </Panel>
+
           {/* Discord コマンド */}
           <Panel title="Discord コマンド">
             <Box sx={{ p: 1.75, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
@@ -1035,7 +1169,7 @@ export default function Home() {
       <Dialog
         open={openGuide !== null}
         onClose={() => setOpenGuide(null)}
-        maxWidth={openGuide === 'rating' || openGuide === 'commands' || openGuide === 'hosting' ? 'md' : 'sm'}
+        maxWidth={openGuide === 'rating' || openGuide === 'languages' || openGuide === 'commands' || openGuide === 'hosting' ? 'md' : 'sm'}
         fullWidth
         PaperProps={{
           elevation: 0,
@@ -1062,6 +1196,7 @@ export default function Home() {
             {openGuide === 'hosting' && 'コンテスト開催の手引き'}
             {openGuide === 'rating' && 'レーティング仕様'}
             {openGuide === 'rules' && 'ジャッジ・提出ルール'}
+            {openGuide === 'languages' && '対応言語・実行環境'}
           </Typography>
           <IconButton size="small" onClick={() => setOpenGuide(null)} aria-label="閉じる">
             <CloseIcon sx={{ fontSize: 18, color: '#57606a' }} />
@@ -1614,6 +1749,51 @@ export default function Home() {
               </Box>
             </Box>
           )}
+
+          {openGuide === 'languages' && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+              <Typography variant="body2" sx={{ color: '#57606a', lineHeight: 1.7 }}>
+                添付されたファイルの拡張子から言語を自動判別します。PyPy を使う場合は拡張子を <InlineCode>.pypy</InlineCode> にして提出してください。
+              </Typography>
+
+              <TableContainer sx={{ border: '1px solid #d0d7de', borderRadius: 1 }}>
+                <Table size="small">
+                  <TableHead sx={{ bgcolor: '#f6f8fa' }}>
+                    <TableRow sx={{ '& th': { color: '#57606a', fontWeight: 600, fontSize: '0.76rem', py: 0.85 } }}>
+                      <TableCell sx={{ width: 96 }}>言語</TableCell>
+                      <TableCell sx={{ width: 76 }}>拡張子</TableCell>
+                      <TableCell>コンパイル / 実行コマンド</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {languages.map((lang) => (
+                      <TableRow key={lang.ext} sx={{ '&:last-child td': { borderBottom: 0 } }}>
+                        <TableCell sx={{ py: 0.9, verticalAlign: 'top', fontWeight: 700, color: '#24292f', fontSize: '0.84rem' }}>
+                          {lang.name}
+                        </TableCell>
+                        <TableCell sx={{ py: 0.9, verticalAlign: 'top' }}>
+                          <InlineCode>{lang.ext}</InlineCode>
+                        </TableCell>
+                        <TableCell sx={{ py: 0.9, verticalAlign: 'top' }}>
+                          {lang.compileCmd && (
+                            <Typography variant="caption" sx={{ display: 'block', fontFamily: 'monospace', color: '#24292f', mb: 0.25, wordBreak: 'break-all' }}>
+                              Build: {lang.compileCmd}
+                            </Typography>
+                          )}
+                          {lang.runCmd && (
+                            <Typography variant="caption" sx={{ display: 'block', fontFamily: 'monospace', color: '#57606a', wordBreak: 'break-all' }}>
+                              Run: {lang.runCmd}
+                            </Typography>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
+          )}
+          
         </DialogContent>
 
         <DialogActions sx={{ px: 2.5, py: 1.25, bgcolor: '#f6f8fa' }}>
