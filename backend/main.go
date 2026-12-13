@@ -65,6 +65,7 @@ func main() {
 
 	// 時間経過コールバック用スケジューラの起動
 	initScheduler(dg)
+	initAutoGitPush()
 
 	if err := exportSupportedLanguagesToWeb(); err != nil {
 		log.Printf("[ERROR] [EXPORT] 対応言語設定の出力に失敗しました: %v\n", err)
