@@ -98,10 +98,34 @@ func initHeuristicDB() {
 func getContestType(contestID string) string {
 	ensureHeuristicDB()
 	var cType string
-	if err := db.QueryRow("SELECT contest_type FROM contests WHERE id = ?", contestID).Scan(&cType); err != nil || cType == "" {
-		return "algorithm"
+	if err := db.QueryRow("SELECT contest_type FROM contests WHERE id = ?", contestID).Scan(&cType); err == nil && cType == "heuristic" {
+		return "heuristic"
 	}
-	return cType
+
+	// 既存コンテストで contest_type が 'algorithm' のままでも、
+	// 配下にヒューリスティック問題または提出履歴があれば自動補正する
+	isHeuristic := false
+	problemsDir := filepath.Join("contests", contestID, "problems")
+	if entries, err := os.ReadDir(problemsDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && loadProblemHeuristicConfig(contestID, e.Name()).ProblemType == "heuristic" {
+				isHeuristic = true
+				break
+			}
+		}
+	}
+	if !isHeuristic {
+		var cnt int
+		if err := db.QueryRow("SELECT COUNT(*) FROM heuristic_submissions WHERE contest_id = ?", contestID).Scan(&cnt); err == nil && cnt > 0 {
+			isHeuristic = true
+		}
+	}
+
+	if isHeuristic {
+		_, _ = db.Exec("UPDATE contests SET contest_type = 'heuristic' WHERE id = ?", contestID)
+		return "heuristic"
+	}
+	return "algorithm"
 }
 
 func setContestTypeDB(contestID, contestType string) error {
