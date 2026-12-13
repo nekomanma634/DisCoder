@@ -530,7 +530,7 @@ func handleUploadDoc(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 		}
 	}
 
-	if !strings.HasSuffix(strings.ToLower(attachment.Filename), ".md") {
+	if attachment == nil || !strings.HasSuffix(strings.ToLower(attachment.Filename), ".md") {
 		editEphemeral(s, i, "エラー: アップロードできるのは `.md` ファイルのみです。")
 		return
 	}
@@ -593,8 +593,12 @@ func handleUploadDoc(s *discordgo.Session, i *discordgo.InteractionCreate, user 
 
 		registerContestToDB(docID, docTitle, startTime, endTime)
 
-		editEphemeral(s, i, fmt.Sprintf("🎉 **コンテストを新規作成しました！**\n\n**ID**: `%s`\n**タイトル**: %s\n**期間**: %s 〜 %s",
-			docID, docTitle, startTime.Format("2006/01/02 15:04"), endTime.Format("15:04")))
+		// コマンドの type フラグ、またはメタデータの contest_type / heuristic から種別を設定
+		contestType := resolveContestTypeFromImport(data, meta)
+		_ = setContestTypeDB(docID, contestType)
+
+		editEphemeral(s, i, fmt.Sprintf("🎉 **コンテストを新規作成しました！**\n\n**ID**: `%s`\n**タイトル**: %s\n**種別**: `%s`\n**期間**: %s 〜 %s",
+			docID, docTitle, contestType, startTime.Format("2006/01/02 15:04"), endTime.Format("15:04")))
 
 	case "problem":
 		contestID := meta["contestid"]

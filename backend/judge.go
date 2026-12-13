@@ -41,7 +41,6 @@ type RunnerMetrics struct {
 
 const runnerVersion = "v1"
 
-// コンテナ内で解答プロセスを直接計測・制限する軽量Cランナー
 const runnerSourceC = `
 #define _GNU_SOURCE
 #include <errno.h>
@@ -68,7 +67,6 @@ static long long diff_us(struct timespec start, struct timespec end) {
 }
 
 int main(int argc, char **argv) {
-    // 使い方: discoder-runner <time_limit_ms> <mem_limit_kb> <in_path> -- <cmd...>
     if (argc < 6 || strcmp(argv[4], "--") != 0) {
         fprintf(stderr, "{\"status\":\"IE\",\"wall_us\":0,\"cpu_us\":0,\"mem_kb\":0,\"exit_code\":-1,\"signal\":0}\n");
         return 0;
@@ -96,7 +94,6 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    // SIGCHLD を確実に sigtimedwait で受けるための設定
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = sigchld_handler;
@@ -120,7 +117,6 @@ int main(int argc, char **argv) {
     }
 
     if (pid == 0) {
-        // --- 子プロセス（解答プログラム） ---
         setpgid(0, 0);
         sigprocmask(SIG_SETMASK, &oldmask, NULL);
 
@@ -129,16 +125,13 @@ int main(int argc, char **argv) {
         close(in_fd);
         close(devnull_fd);
 
-        // 仮想メモリ制限は Go/Java/Mono の予約領域を考慮し安全弁として余裕を持たせ、
-        // 実メモリ超過は終了時の ru_maxrss で厳密に MLE 判定する
         long long as_kb = mem_limit_kb * 2;
-        if (as_kb < 2097152LL) as_kb = 2097152LL; // 最低 2GB の仮想アドレス安全弁
+        if (as_kb < 2097152LL) as_kb = 2097152LL;
         struct rlimit rl_as;
         rl_as.rlim_cur = (rlim_t)as_kb * 1024ULL;
         rl_as.rlim_max = (rlim_t)as_kb * 1024ULL;
         setrlimit(RLIMIT_AS, &rl_as);
 
-        // CPU時間のハード安全弁（制限秒数 + 1秒）
         rlim_t cpu_sec = (rlim_t)((time_limit_ms + 999) / 1000 + 1);
         struct rlimit rl_cpu = { cpu_sec, cpu_sec + 1 };
         setrlimit(RLIMIT_CPU, &rl_cpu);
@@ -147,7 +140,6 @@ int main(int argc, char **argv) {
         _exit(127);
     }
 
-    // --- 親プロセス（計測・監視） ---
     setpgid(pid, pid);
     close(in_fd);
     close(devnull_fd);
@@ -318,7 +310,6 @@ func ensureSandbox() {
 	ensureSandboxRunner(containerName)
 }
 
-// コンテナ内に計測ランナー (/usr/local/bin/discoder-runner) を配置・ビルドする
 func ensureSandboxRunner(containerName string) {
 	checkCmd := exec.Command(
 		"docker", "exec", containerName, "sh", "-c",
@@ -345,7 +336,7 @@ func judgeWorker(s *discordgo.Session, workerID int) {
 	for sub := range JudgeQueue {
 		log.Printf("[JUDGE] [Worker %d] %s さんの提出 (問題: %s) を処理開始...\n", workerID, sub.Username, sub.ProblemID)
 
-		result, details := runJudgeLogic(sub)
+		result, details, hRes := runJudgeLogic(sub)
 		duration := time.Since(sub.SubmittedAt).Round(time.Millisecond)
 		log.Printf("[JUDGE] [FINISHED] User: %s, Problem: %s, Result: %s, TotalElapsed: %v\n", sub.Username, sub.ProblemID, result, duration)
 
@@ -356,18 +347,40 @@ func judgeWorker(s *discordgo.Session, workerID int) {
 
 		resultMsg := fmt.Sprintf("%s✅ ジャッジ完了\n問題: `%s`\n結果: **%s**\nジャッジ所要時間: %v", prefix, sub.ProblemID, result, duration)
 
-		if strings.HasPrefix(result, "AC") && sub.ContestID != "" && !sub.IsTest {
-			isFirst, addedScore, err := AddScoreIfFirstAC(sub.UserID, sub.ProblemID, sub.ContestID, sub.IsUpsolve, sub.SubmittedAt)
-			if err != nil {
-				log.Printf("[ERROR] [DB] スコア加算失敗: %v\n", err)
-			} else if isFirst {
-				if sub.IsUpsolve {
-					resultMsg += fmt.Sprintf("\n\n📚 **終了後 初AC (Upsolve)！** 終了後ランキングに **+%d点** 記録されました。\n（※本番順位およびユーザーレーティングには影響しません）", addedScore)
-				} else {
-					resultMsg += fmt.Sprintf("\n\n🎉 **初AC！** コンテストスコアに **+%d点** 加算されました！", addedScore)
+		if sub.ContestID != "" && !sub.IsTest {
+			if hRes != nil {
+				if hRes.Valid {
+					bestUpdated, prevBest, err := RecordHeuristicSubmission(
+						sub.UserID, sub.ProblemID, sub.ContestID,
+						hRes.TotalRawScore, hRes.CaseScores, sub.IsUpsolve, sub.SubmittedAt,
+					)
+					if err != nil {
+						log.Printf("[ERROR] [DB] ヒューリスティックスコア記録失敗: %v\n", err)
+					} else if sub.IsUpsolve {
+						resultMsg += fmt.Sprintf("\n\n📚 **終了後提出 (Upsolve) を記録しました！** 合計スコア: **`%.0f`**\n（※本番順位・ユーザーレーティングには影響しません）", hRes.TotalRawScore)
+					} else if bestUpdated {
+						if prevBest > 0 {
+							resultMsg += fmt.Sprintf("\n\n🎉 **自己ベスト更新！** `%.0f` → **`%.0f`** (`+%.0f`)", prevBest, hRes.TotalRawScore, hRes.TotalRawScore-prevBest)
+						} else {
+							resultMsg += fmt.Sprintf("\n\n🎉 **初回スコア記録！** 合計スコア: **`%.0f`**", hRes.TotalRawScore)
+						}
+					} else {
+						resultMsg += fmt.Sprintf("\n\nℹ️ 有効提出として記録されました（今回のスコア: `%.0f` / 自己ベスト: `%.0f`）", hRes.TotalRawScore, prevBest)
+					}
 				}
-			} else {
-				resultMsg += "\n\nℹ️ (この問題はすでにAC済みのため、スコア加算はありません)"
+			} else if strings.HasPrefix(result, "AC") {
+				isFirst, addedScore, err := AddScoreIfFirstAC(sub.UserID, sub.ProblemID, sub.ContestID, sub.IsUpsolve, sub.SubmittedAt)
+				if err != nil {
+					log.Printf("[ERROR] [DB] スコア加算失敗: %v\n", err)
+				} else if isFirst {
+					if sub.IsUpsolve {
+						resultMsg += fmt.Sprintf("\n\n📚 **終了後 初AC (Upsolve)！** 終了後ランキングに **+%d点** 記録されました。\n（※本番順位およびユーザーレーティングには影響しません）", addedScore)
+					} else {
+						resultMsg += fmt.Sprintf("\n\n🎉 **初AC！** コンテストスコアに **+%d点** 加算されました！", addedScore)
+					}
+				} else {
+					resultMsg += "\n\nℹ️ (この問題はすでにAC済みのため、スコア加算はありません)"
+				}
 			}
 		}
 
@@ -390,32 +403,42 @@ func formatExecTime(us int64) string {
 	return fmt.Sprintf("%d ms", (us+500)/1000)
 }
 
-func runJudgeLogic(sub Submission) (string, string) {
-	ext := filepath.Ext(sub.Filename)
-
+func runJudgeLogic(sub Submission) (string, string, *HeuristicJudgeResult) {
 	problemDir := filepath.Join("problems", sub.ProblemID)
 	if sub.ContestID != "" {
 		problemDir = filepath.Join("contests", sub.ContestID, "problems", sub.ProblemID)
 	}
 
+	// ヒューリスティック問題なら専用ジャッジへ自動分岐
+	hCfg := loadProblemHeuristicConfig(sub.ContestID, sub.ProblemID)
+	if hCfg.ProblemType == "heuristic" {
+		return runHeuristicJudgeLogic(sub, problemDir, hCfg)
+	}
+
+	ext := filepath.Ext(sub.Filename)
 	inDir := filepath.Join(problemDir, "in")
 	outDir := filepath.Join(problemDir, "out")
 
 	inFiles, err := os.ReadDir(inDir)
 	if err != nil {
 		log.Printf("[ERROR] [JUDGE] テストケース(in)が見つかりません。パス: %s, 詳細: %v\n", inDir, err)
-		return "IE (Internal Error)", ""
+		return "IE (Internal Error)", "", nil
 	}
 
 	sandboxContainer := "discoder-sandbox"
 	langConfig, ok := SupportedLanguages[ext]
 	if !ok {
 		log.Printf("[WARN] [JUDGE] 未対応の言語での提出: %s (ユーザー: %s)\n", ext, sub.Username)
-		return "CE (未対応の言語)", ""
+		return "CE (未対応の言語)", "", nil
 	}
 
-	compileCmd := strings.ReplaceAll(langConfig.CompileCmd, "{filepath}", filepath.ToSlash(sub.FilePath))
-	runCmd := strings.ReplaceAll(langConfig.RunCmd, "{filepath}", filepath.ToSlash(sub.FilePath))
+	// 並列ワーカーでもバイナリが衝突しないよう作業ディレクトリを分離
+	subWorkDir := fmt.Sprintf("/tmp/sub_%d_%s", time.Now().UnixNano(), sub.UserID)
+	_ = exec.Command("docker", "exec", sandboxContainer, "mkdir", "-p", subWorkDir).Run()
+	defer exec.Command("docker", "exec", sandboxContainer, "rm", "-rf", subWorkDir).Run()
+
+	compileCmd := isolateTmpPath(strings.ReplaceAll(langConfig.CompileCmd, "{filepath}", filepath.ToSlash(sub.FilePath)), subWorkDir)
+	runCmd := isolateTmpPath(strings.ReplaceAll(langConfig.RunCmd, "{filepath}", filepath.ToSlash(sub.FilePath)), subWorkDir)
 
 	if compileCmd != "" {
 		cmd := exec.Command("docker", "exec", sandboxContainer, "sh", "-c", compileCmd)
@@ -426,7 +449,7 @@ func runJudgeLogic(sub Submission) (string, string) {
 				errMsg = string([]rune(errMsg)[:1000]) + "\n... (以降省略)"
 			}
 			log.Printf("[ERROR] [JUDGE] CE: %s さんの提出 (問題: %s)\n--- コンパイルエラー詳細 ---\n%s\n--------------------------\n", sub.Username, sub.ProblemID, errMsg)
-			return "CE (コンパイルエラー)", fmt.Sprintf("```text\n%s\n```", errMsg)
+			return "CE (コンパイルエラー)", fmt.Sprintf("```text\n%s\n```", errMsg), nil
 		}
 	}
 
@@ -450,7 +473,6 @@ func runJudgeLogic(sub Submission) (string, string) {
 
 	timeLimitMs := int64(math.Round(pConfig.TimeLimit * 1000))
 	memoryLimitKB := int64(pConfig.MemoryLimit) * 1024
-	// Docker の通信遅延で TLE が IE に誤爆しないよう十分な保険タイムアウトを確保
 	goTimeout := time.Duration(timeLimitMs)*time.Millisecond + 5*time.Second
 
 	var runArgs []string
@@ -477,11 +499,10 @@ func runJudgeLogic(sub Submission) (string, string) {
 		expectedOutputBytes, err := os.ReadFile(outPath)
 		if err != nil {
 			log.Printf("[ERROR] [JUDGE] 出力ファイル(.out)の読み込みに失敗: %s\n", outPath)
-			return "IE (Internal Error)", ""
+			return "IE (Internal Error)", "", nil
 		}
 		expectedOutput := strings.TrimSpace(string(expectedOutputBytes))
 
-		// コンテナ内から /host 経由で入力ファイルを直接開く
 		containerInPath := "/host/" + strings.TrimPrefix(filepath.ToSlash(inPath), "/")
 		dockerArgs := []string{
 			"exec", sandboxContainer,
@@ -500,7 +521,7 @@ func runJudgeLogic(sub Submission) (string, string) {
 
 		if err := cmd.Start(); err != nil {
 			log.Printf("[ERROR] [JUDGE] docker exec 起動失敗: %v\n", err)
-			return "IE (ジャッジ起動エラー)", ""
+			return "IE (ジャッジ起動エラー)", "", nil
 		}
 
 		done := make(chan error, 1)
@@ -519,17 +540,16 @@ func runJudgeLogic(sub Submission) (string, string) {
 		if isGoTimeout {
 			log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> IE (Go監視タイムアウト)", sub.Username, sub.ProblemID, baseName)
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: 💀 IE (監視タイムアウト)", baseName))
-			return "IE (ジャッジシステム遅延エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+			return "IE (ジャッジシステム遅延エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 		}
 
 		var metrics RunnerMetrics
 		if err := json.Unmarshal(bytes.TrimSpace(errBuf.Bytes()), &metrics); err != nil {
 			log.Printf("[ERROR] [JUDGE] ランナー出力解析失敗: err=%v, execErr=%v, stderr=%q\n", err, execErr, errBuf.String())
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: 💀 IE (計測失敗)", baseName))
-			return "IE (計測エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+			return "IE (計測エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 		}
 
-		// Wall Time と CPU Time の大きい方を実行時間として採用
 		caseTimeUs := metrics.WallUs
 		if metrics.CpuUs > caseTimeUs {
 			caseTimeUs = metrics.CpuUs
@@ -546,39 +566,33 @@ func runJudgeLogic(sub Submission) (string, string) {
 
 		switch metrics.Status {
 		case "IE":
-			log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> IE", sub.Username, sub.ProblemID, baseName)
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: 💀 IE", baseName))
-			return "IE (ジャッジ内部エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+			return "IE (ジャッジ内部エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 		case "TLE":
-			log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> TLE (wall=%.2fms, cpu=%.2fms, %.1f MB)", sub.Username, sub.ProblemID, baseName, float64(metrics.WallUs)/1000.0, float64(metrics.CpuUs)/1000.0, memMb)
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: ⏳ TLE (%s, %.1f MB)", baseName, timeLabel, memMb))
-			return "TLE (実行時間制限超過)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+			return "TLE (実行時間制限超過)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 		case "MLE":
-			log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> MLE (wall=%.2fms, %.1f MB)", sub.Username, sub.ProblemID, baseName, float64(metrics.WallUs)/1000.0, memMb)
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: 💥 MLE (%s, %.1f MB)", baseName, timeLabel, memMb))
-			return "MLE (メモリ制限超過)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+			return "MLE (メモリ制限超過)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 		case "RE":
-			log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> RE (exit=%d, sig=%d, wall=%.2fms, %.1f MB)", sub.Username, sub.ProblemID, baseName, metrics.ExitCode, metrics.Signal, float64(metrics.WallUs)/1000.0, memMb)
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: ⚠️ RE (%s, %.1f MB)", baseName, timeLabel, memMb))
-			return "RE (実行時エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+			return "RE (実行時エラー)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 		}
 
 		actualOutput := strings.TrimSpace(outBuf.String())
 		if actualOutput != expectedOutput {
-			log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> WA (wall=%.2fms, cpu=%.2fms, %.1f MB)", sub.Username, sub.ProblemID, baseName, float64(metrics.WallUs)/1000.0, float64(metrics.CpuUs)/1000.0, memMb)
 			detailLines = append(detailLines, fmt.Sprintf("`%s`: ❌ WA (%s, %.1f MB)", baseName, timeLabel, memMb))
 			allAC = false
 			break
 		}
 
-		log.Printf("[JUDGE] [CASE] %s (問題: %s, %s) -> AC (wall=%.2fms, cpu=%.2fms, %.1f MB)", sub.Username, sub.ProblemID, baseName, float64(metrics.WallUs)/1000.0, float64(metrics.CpuUs)/1000.0, memMb)
 		detailLines = append(detailLines, fmt.Sprintf("`%s`: ✅ AC (%s, %.1f MB)", baseName, timeLabel, memMb))
 	}
 
 	if allAC {
-		return "AC (正解)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+		return "AC (正解)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 	}
-	return "WA (不正解)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines)
+	return "WA (不正解)", formatDetails(maxTimeUs, maxMemoryKB, pConfig.TimeLimit, pConfig.MemoryLimit, detailLines), nil
 }
 
 func formatDetails(maxTimeUs int64, maxMemKB int64, limitTime float64, limitMem int, lines []string) string {
@@ -603,7 +617,6 @@ func getRequiredPackages() (pkgs []string, cmds []string) {
 			cmds = append(cmds, config.CheckCmd)
 		}
 	}
-	// 計測ランナーのビルドに gcc を確実に含める
 	if !pkgSet["gcc"] {
 		pkgSet["gcc"] = true
 		pkgs = append(pkgs, "gcc")

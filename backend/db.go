@@ -100,6 +100,7 @@ func initDB() {
 	}
 
 	if err := ensureRatingColumns(); err != nil {
+		initHeuristicDB()
 		log.Fatal("レーティング用カラムのマイグレーションに失敗しました:", err)
 	}
 
@@ -242,6 +243,13 @@ func parseSQLiteTime(raw string) (time.Time, bool) {
 // includeUpsolve=false: コンテスト時間内（本番）のみの順位表
 // includeUpsolve=true : 終了後のUpsolve提出・終了後参加者も含めた順位表
 func getContestRankingDB(contestID string, includeUpsolve bool) ([]ContestParticipant, error) {
+	if getContestType(contestID) == "heuristic" {
+		agg, err := computeHeuristicStandings(contestID, includeUpsolve)
+		if err != nil {
+			return nil, err
+		}
+		return agg.participants, nil
+	}
 	var query string
 	if !includeUpsolve {
 		query = `
@@ -481,6 +489,13 @@ type ContestACRecord struct {
 
 // 指定コンテストのAC記録を取得する (officialOnly=true の場合は時間内ACのみ)
 func getContestACRecordsDB(contestID string, officialOnly bool) (map[string]map[string]ContestACRecord, error) {
+	if getContestType(contestID) == "heuristic" {
+		agg, err := computeHeuristicStandings(contestID, !officialOnly)
+		if err != nil {
+			return nil, err
+		}
+		return agg.acRecords, nil
+	}
 	query := `
 		SELECT 
 			ar.user_id,
