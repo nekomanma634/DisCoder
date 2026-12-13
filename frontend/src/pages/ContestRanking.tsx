@@ -154,7 +154,7 @@ function renderHeuristicTooltip(probId: string, ac: SolvedProblem, scoreMode?: s
       </Box>
       <div>得点: {formatNumber(ac.score)}</div>
       {ac.raw_score !== undefined && scoreMode !== 'absolute_max' && (
-        <div>生スコア合計: {formatNumber(ac.raw_score)}</div>
+        <div>スコア合計: {formatNumber(ac.raw_score)}</div>
       )}
       {ac.submission_count !== undefined && ac.submission_count > 0 && (
         <div>有効提出回数: {ac.submission_count} 回</div>
@@ -529,14 +529,16 @@ export default function ContestRanking() {
                     >
                       {isHeuristic ? '総合得点' : '得点'}
                       {isHeuristic ? (
-                        <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
+                        <Typography variant="caption" sx={{ display: 'block', color: '#57606a', fontWeight: 400 }}>
                           {scoreMode === 'absolute_max' ? '絶対スコア' : '相対スコア'}
                         </Typography>
                       ) : (
                         maxScore !== null && (
-                          <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
-                            満点 {formatNumber(maxScore)}
-                          </Typography>
+                          <Typography variant="caption" sx={{ display: 'block', color: '#57606a', fontWeight: 400 }}>
+                          {isHeuristic
+                            ? `提出 ${problemStats[prob.id]?.totalSubs ?? 0}回`
+                            : `${formatNumber(prob.score)}点`}
+                        </Typography>
                         )
                       )}
                     </TableCell>
@@ -615,8 +617,7 @@ export default function ContestRanking() {
                             </Typography>
                             <Typography
                               variant="caption"
-                              display="block"
-                              sx={{ color: '#57606a', fontFamily: 'monospace', lineHeight: 1.2 }}
+                              sx={{ display: 'block', color: '#57606a', fontFamily: 'monospace', lineHeight: 1.2 }}
                             >
                               {formatElapsed(meta?.start_time, entry.last_ac, mode === 'upsolve' && entry.joined_after_end)}
                             </Typography>
@@ -652,16 +653,14 @@ export default function ContestRanking() {
                                   {isHeuristic && ac.raw_score !== undefined && scoreMode !== 'absolute_max' && (
                                     <Typography
                                       variant="caption"
-                                      display="block"
-                                      sx={{ color: '#24292f', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.2 }}
+                                      sx={{ display: 'block', color: '#24292f', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}
                                     >
-                                      生: {formatNumber(ac.raw_score)}
+                                      score: {formatNumber(ac.raw_score)}
                                     </Typography>
                                   )}
                                   <Typography
                                     variant="caption"
-                                    display="block"
-                                    sx={{ color: '#57606a', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.2 }}
+                                    sx={{ display: 'block', color: '#57606a', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}
                                   >
                                     {ac.is_upsolve
                                       ? `終了後 (${formatElapsed(meta?.start_time, ac.ac_time, true)})`
