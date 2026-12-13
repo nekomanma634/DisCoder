@@ -37,6 +37,7 @@ interface ProblemMeta {
 interface ContestMeta {
   id: string;
   title: string;
+  contest_type?: 'algorithm' | 'heuristic' | string;
   start_time: string;
   end_time: string;
   problems?: ProblemMeta[];
@@ -44,6 +45,9 @@ interface ContestMeta {
 
 interface SolvedProblem {
   score: number;
+  raw_score?: number;
+  submission_count?: number;
+  case_scores?: Record<string, number>;
   ac_time: string;
   is_upsolve?: boolean;
 }
@@ -59,6 +63,8 @@ interface RankingEntry {
 
 interface ContestRankingData {
   contest_id: string;
+  contest_type?: 'algorithm' | 'heuristic' | string;
+  score_mode?: string;
   updated_at: string;
   rankings: RankingEntry[];
   upsolve_rankings?: RankingEntry[];
@@ -75,6 +81,23 @@ function getContestPhase(startIso?: string, endIso?: string): 'upcoming' | 'acti
   if (now < start) return 'upcoming';
   if (now <= end) return 'active';
   return 'ended';
+}
+
+function getScoreModeLabel(mode?: string): string {
+  switch (mode) {
+    case 'relative_min':
+      return '相対スコア（最小化）';
+    case 'relative_max':
+      return '相対スコア（最大化）';
+    case 'absolute_max':
+      return '絶対スコア（合算）';
+    default:
+      return 'スコア最適化';
+  }
+}
+
+function formatNumber(n: number): string {
+  return Math.round(n).toLocaleString('en-US');
 }
 
 function formatDateTime(iso: string): string {
@@ -120,6 +143,34 @@ function formatElapsed(startIso: string | undefined, acIso: string | null | unde
   const pad = (n: number) => String(n).padStart(2, '0');
   if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
   return `${pad(minutes)}:${pad(seconds)}`;
+}
+
+function renderHeuristicTooltip(probId: string, ac: SolvedProblem, scoreMode?: string) {
+  const caseEntries = ac.case_scores ? Object.entries(ac.case_scores).sort(([a], [b]) => a.localeCompare(b)) : [];
+  return (
+    <Box sx={{ fontSize: '0.75rem', lineHeight: 1.55 }}>
+      <Box sx={{ fontWeight: 700, mb: 0.25 }}>
+        {probId} — {ac.is_upsolve ? '終了後提出' : '本番採用提出'}
+      </Box>
+      <div>得点: {formatNumber(ac.score)}</div>
+      {ac.raw_score !== undefined && scoreMode !== 'absolute_max' && (
+        <div>生スコア合計: {formatNumber(ac.raw_score)}</div>
+      )}
+      {ac.submission_count !== undefined && ac.submission_count > 0 && (
+        <div>有効提出回数: {ac.submission_count} 回</div>
+      )}
+      <div>提出時刻: {formatDateTime(ac.ac_time)}</div>
+      {caseEntries.length > 0 && (
+        <Box sx={{ mt: 0.5, pt: 0.5, borderTop: '1px solid rgba(255,255,255,0.2)', fontFamily: 'monospace' }}>
+          {caseEntries.map(([cName, val]) => (
+            <div key={cName}>
+              {cName}: {formatNumber(val)}
+            </div>
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
 }
 
 export default function ContestRanking() {
@@ -206,14 +257,16 @@ export default function ContestRanking() {
   }, [selectedId, fetchContestRanking]);
 
   const phase = getContestPhase(meta?.start_time, meta?.end_time);
+  const isHeuristic =
+    rankingData?.contest_type === 'heuristic' || meta?.contest_type === 'heuristic';
+  const scoreMode = rankingData?.score_mode;
   const problems = useMemo(() => meta?.problems ?? [], [meta]);
 
   const maxScore = useMemo(() => {
-    if (problems.length === 0) return null;
+    if (isHeuristic || problems.length === 0) return null;
     return problems.reduce((sum, p) => sum + (p.score || 0), 0);
-  }, [problems]);
+  }, [problems, isHeuristic]);
 
-  // タブに応じて表示対象のランキング配列を切り替え
   const activeList = useMemo(() => {
     if (!rankingData) return [];
     if (mode === 'upsolve') {
@@ -222,16 +275,26 @@ export default function ContestRanking() {
     return rankingData.rankings ?? [];
   }, [rankingData, mode]);
 
-  const acCountByProblem = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const p of problems) counts[p.id] = 0;
+  const problemStats = useMemo(() => {
+    const stats: Record<string, { count: number; maxScore: number; sumScore: number; totalSubs: number }> = {};
+    for (const p of problems) {
+      stats[p.id] = { count: 0, maxScore: 0, sumScore: 0, totalSubs: 0 };
+    }
     for (const entry of activeList) {
       if (!entry.solved) continue;
-      for (const probId of Object.keys(entry.solved)) {
-        counts[probId] = (counts[probId] || 0) + 1;
+      for (const [probId, sol] of Object.entries(entry.solved)) {
+        if (!stats[probId]) {
+          stats[probId] = { count: 0, maxScore: 0, sumScore: 0, totalSubs: 0 };
+        }
+        stats[probId].count += 1;
+        stats[probId].sumScore += sol.score;
+        if (sol.score > stats[probId].maxScore) {
+          stats[probId].maxScore = sol.score;
+        }
+        stats[probId].totalSubs += sol.submission_count || 1;
       }
     }
-    return counts;
+    return stats;
   }, [problems, activeList]);
 
   const filteredRankings = useMemo(() => {
@@ -290,7 +353,7 @@ export default function ContestRanking() {
         </Box>
 
         {contests.length > 0 && (
-          <FormControl size="small" sx={{ minWidth: 240, bgcolor: '#ffffff' }}>
+          <FormControl size="small" sx={{ minWidth: 260, bgcolor: '#ffffff' }}>
             <Select
               value={contests.some((c) => c.id === selectedId) ? selectedId : ''}
               onChange={(e) => handleContestChange(e.target.value)}
@@ -346,6 +409,23 @@ export default function ContestRanking() {
               >
                 {phase === 'active' ? '開催中' : phase === 'upcoming' ? '開催予定' : '終了'}
               </Box>
+              {isHeuristic && (
+                <Box
+                  component="span"
+                  sx={{
+                    px: 0.9,
+                    py: 0.15,
+                    borderRadius: 0.75,
+                    border: '1px solid #8250df',
+                    color: '#8250df',
+                    bgcolor: '#fbefff',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                  }}
+                >
+                  Heuristic{scoreMode ? ` / ${getScoreModeLabel(scoreMode)}` : ''}
+                </Box>
+              )}
             </Box>
             <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
               ID: {selectedId}
@@ -409,8 +489,10 @@ export default function ContestRanking() {
 
           <Typography variant="caption" sx={{ color: '#57606a', py: 1 }}>
             {mode === 'official'
-              ? '※ レーティング算出の対象となるコンテスト時間内の順位表です'
-              : '※ 終了後の復習提出（青字表示）を含みます。ユーザーレーティングには影響しません'}
+              ? isHeuristic
+                ? '※ 本番時間内の有効提出のみから相対/絶対スコアを算出した順位表です'
+                : '※ レーティング算出の対象となるコンテスト時間内の順位表です'
+              : '※ 終了後の提出（青字表示）を含みます。本番順位・ユーザーレーティングには影響しません'}
           </Typography>
         </Box>
 
@@ -422,7 +504,7 @@ export default function ContestRanking() {
             </Box>
           ) : errorMsg ? (
             <Alert severity="warning">
-              {errorMsg} Discord で `/export_web contest:{selectedId}` を実行するか、次回の自動更新をお待ちください。
+              {errorMsg} Discord で `/publish_contest contest:{selectedId}` を実行するか、次回の自動更新をお待ちください。
             </Alert>
           ) : totalParticipants === 0 ? (
             <Typography variant="body2" sx={{ py: 4, textAlign: 'center', color: '#57606a' }}>
@@ -441,16 +523,29 @@ export default function ContestRanking() {
                   <TableRow sx={{ '& th': { color: '#24292f', fontWeight: 700, fontSize: '0.8rem' } }}>
                     <TableCell align="center" sx={{ minWidth: 64 }}>順位</TableCell>
                     <TableCell sx={{ minWidth: 160 }}>ユーザー名</TableCell>
-                    <TableCell align="center" sx={{ minWidth: 100, borderRight: '2px solid #d0d7de' }}>
-                      得点
-                      {maxScore !== null && (
+                    <TableCell
+                      align="center"
+                      sx={{ minWidth: isHeuristic ? 136 : 100, borderRight: '2px solid #d0d7de' }}
+                    >
+                      {isHeuristic ? '総合得点' : '得点'}
+                      {isHeuristic ? (
                         <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
-                          満点 {maxScore}
+                          {scoreMode === 'absolute_max' ? '絶対スコア' : '相対スコア'}
                         </Typography>
+                      ) : (
+                        maxScore !== null && (
+                          <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
+                            満点 {formatNumber(maxScore)}
+                          </Typography>
+                        )
                       )}
                     </TableCell>
                     {problems.map((prob) => (
-                      <TableCell key={prob.id} align="center" sx={{ minWidth: 96 }}>
+                      <TableCell
+                        key={prob.id}
+                        align="center"
+                        sx={{ minWidth: isHeuristic ? 148 : 96 }}
+                      >
                         <Tooltip title={prob.title} arrow>
                           <Typography
                             component={Link}
@@ -469,7 +564,9 @@ export default function ContestRanking() {
                           </Typography>
                         </Tooltip>
                         <Typography variant="caption" display="block" sx={{ color: '#57606a', fontWeight: 400 }}>
-                          {prob.score}点
+                          {isHeuristic
+                            ? `提出 ${problemStats[prob.id]?.totalSubs ?? 0}回`
+                            : `${formatNumber(prob.score)}点`}
                         </Typography>
                       </TableCell>
                     ))}
@@ -509,12 +606,12 @@ export default function ContestRanking() {
 
                       <TableCell align="center" sx={{ borderRight: '2px solid #d0d7de', py: 1.1 }}>
                         <Tooltip
-                          title={entry.last_ac ? `最終AC: ${formatDateTime(entry.last_ac)}` : 'ACなし'}
+                          title={entry.last_ac ? `最終採用提出: ${formatDateTime(entry.last_ac)}` : '有効提出なし'}
                           arrow
                         >
                           <Box>
                             <Typography variant="body2" sx={{ fontWeight: 700, color: '#0969da', fontFamily: 'monospace' }}>
-                              {entry.score}
+                              {formatNumber(entry.score)}
                             </Typography>
                             <Typography
                               variant="caption"
@@ -533,7 +630,11 @@ export default function ContestRanking() {
                           <TableCell key={prob.id} align="center" sx={{ py: 1.1 }}>
                             {ac ? (
                               <Tooltip
-                                title={`${ac.is_upsolve ? '[終了後AC] ' : '[時間内AC] '}${formatDateTime(ac.ac_time)}`}
+                                title={
+                                  isHeuristic
+                                    ? renderHeuristicTooltip(prob.id, ac, scoreMode)
+                                    : `${ac.is_upsolve ? '[終了後AC] ' : '[時間内AC] '}${formatDateTime(ac.ac_time)}`
+                                }
                                 arrow
                               >
                                 <Box>
@@ -546,16 +647,28 @@ export default function ContestRanking() {
                                       lineHeight: 1.3,
                                     }}
                                   >
-                                    {ac.score}
+                                    {formatNumber(ac.score)}
                                   </Typography>
+                                  {isHeuristic && ac.raw_score !== undefined && scoreMode !== 'absolute_max' && (
+                                    <Typography
+                                      variant="caption"
+                                      display="block"
+                                      sx={{ color: '#24292f', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.2 }}
+                                    >
+                                      生: {formatNumber(ac.raw_score)}
+                                    </Typography>
+                                  )}
                                   <Typography
                                     variant="caption"
                                     display="block"
-                                    sx={{ color: '#57606a', fontFamily: 'monospace', lineHeight: 1.2 }}
+                                    sx={{ color: '#57606a', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.2 }}
                                   >
                                     {ac.is_upsolve
                                       ? `終了後 (${formatElapsed(meta?.start_time, ac.ac_time, true)})`
                                       : formatElapsed(meta?.start_time, ac.ac_time, false)}
+                                    {isHeuristic && ac.submission_count && ac.submission_count > 1
+                                      ? ` · ${ac.submission_count}回`
+                                      : ''}
                                   </Typography>
                                 </Box>
                               </Tooltip>
@@ -571,29 +684,71 @@ export default function ContestRanking() {
                   ))}
 
                   {problems.length > 0 && (
-                    <TableRow sx={{ bgcolor: '#f6f8fa', borderTop: '2px solid #d0d7de' }}>
-                      <TableCell
-                        colSpan={3}
-                        align="right"
-                        sx={{ fontWeight: 700, fontSize: '0.8rem', borderRight: '2px solid #d0d7de', color: '#57606a' }}
-                      >
-                        正解者数 / 参加者数
-                      </TableCell>
-                      {problems.map((prob) => {
-                        const solvedCount = acCountByProblem[prob.id] || 0;
-                        const rate = totalParticipants > 0 ? Math.round((solvedCount / totalParticipants) * 100) : 0;
-                        return (
-                          <TableCell key={prob.id} align="center">
-                            <Typography variant="caption" sx={{ fontWeight: 700, fontFamily: 'monospace', display: 'block' }}>
-                              {solvedCount} / {totalParticipants}
-                            </Typography>
-                            <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
-                              ({rate}%)
-                            </Typography>
+                    <>
+                      <TableRow sx={{ bgcolor: '#f6f8fa', borderTop: '2px solid #d0d7de' }}>
+                        <TableCell
+                          colSpan={3}
+                          align="right"
+                          sx={{ fontWeight: 700, fontSize: '0.8rem', borderRight: '2px solid #d0d7de', color: '#57606a' }}
+                        >
+                          {isHeuristic ? '有効提出者数 / 参加者数' : '正解者数 / 参加者数'}
+                        </TableCell>
+                        {problems.map((prob) => {
+                          const solvedCount = problemStats[prob.id]?.count || 0;
+                          const rate = totalParticipants > 0 ? Math.round((solvedCount / totalParticipants) * 100) : 0;
+                          return (
+                            <TableCell key={prob.id} align="center">
+                              <Typography variant="caption" sx={{ fontWeight: 700, fontFamily: 'monospace', display: 'block' }}>
+                                {solvedCount} / {totalParticipants}
+                              </Typography>
+                              <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
+                                ({rate}%)
+                              </Typography>
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+
+                      {isHeuristic && (
+                        <TableRow sx={{ bgcolor: '#f6f8fa' }}>
+                          <TableCell
+                            colSpan={3}
+                            align="right"
+                            sx={{ fontWeight: 700, fontSize: '0.8rem', borderRight: '2px solid #d0d7de', color: '#57606a' }}
+                          >
+                            最高得点 / 平均得点
                           </TableCell>
-                        );
-                      })}
-                    </TableRow>
+                          {problems.map((prob) => {
+                            const st = problemStats[prob.id];
+                            const avg = st && st.count > 0 ? Math.round(st.sumScore / st.count) : 0;
+                            return (
+                              <TableCell key={`${prob.id}-summary`} align="center">
+                                {st && st.count > 0 ? (
+                                  <>
+                                    <Typography
+                                      variant="caption"
+                                      sx={{ fontWeight: 700, fontFamily: 'monospace', color: '#1a7f37', display: 'block' }}
+                                    >
+                                      最高: {formatNumber(st.maxScore)}
+                                    </Typography>
+                                    <Typography
+                                      variant="caption"
+                                      sx={{ color: '#57606a', fontFamily: 'monospace', display: 'block' }}
+                                    >
+                                      平均: {formatNumber(avg)}
+                                    </Typography>
+                                  </>
+                                ) : (
+                                  <Typography variant="caption" sx={{ color: '#8c959f' }}>
+                                    -
+                                  </Typography>
+                                )}
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
+                      )}
+                    </>
                   )}
                 </TableBody>
               </Table>
