@@ -1,13 +1,21 @@
 import { AppBar, Toolbar, Typography, Button, Container, Box } from '@mui/material';
 import { Link } from 'react-router-dom';
-import CodeIcon from '@mui/icons-material/Code';
-
 export default function Navbar() {
   return (
     <AppBar position="static" elevation={1}>
       <Container maxWidth="lg">
         <Toolbar disableGutters>
-          <CodeIcon sx={{ display: 'flex', mr: 1 }} />
+          <Box
+            component="img"
+            src={`${import.meta.env.BASE_URL}favicon.png`}
+            alt="DisCoder"
+            sx={{
+              width: 28,
+              height: 28,
+              display: 'block',
+              flexShrink: 0,
+            }}
+          />
           <Typography
             variant="h6"
             noWrap
