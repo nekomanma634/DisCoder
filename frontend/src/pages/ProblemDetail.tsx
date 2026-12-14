@@ -22,19 +22,91 @@ interface ProblemConfig {
   score: number;
 }
 
+interface ContestMeta {
+  id: string;
+  title: string;
+  start_time: string;
+  end_time: string;
+}
+
 const stripFrontmatter = (md: string) =>
   md.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ja-JP', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function formatCountdown(diffMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(diffMs / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (days > 0) {
+    return `${days}日 ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
 export default function ProblemDetail() {
   const { contestId, taskId } = useParams();
+  const [meta, setMeta] = useState<ContestMeta | null>(null);
+  const [metaLoading, setMetaLoading] = useState(true);
   const [content, setContent] = useState('');
   const [config, setConfig] = useState<ProblemConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [problemLoading, setProblemLoading] = useState(false);
   const [tabIndex, setTabIndex] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
+  // 1. 先にコンテストの meta.json を取得して開始時刻を確認する
+  useEffect(() => {
+    if (!contestId) return;
+    setMetaLoading(true);
+    setMeta(null);
+    setContent('');
+    setConfig(null);
+    const baseUrl = import.meta.env.BASE_URL;
+
+    fetch(`${baseUrl}contests/${contestId}/meta.json`)
+      .then((res) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || contentType.includes('text/html')) return null;
+        return res.json() as Promise<ContestMeta>;
+      })
+      .catch(() => null)
+      .then((metaData) => {
+        setMeta(metaData);
+        setNow(Date.now());
+        setMetaLoading(false);
+      });
+  }, [contestId]);
+
+  const startMs = meta?.start_time ? new Date(meta.start_time).getTime() : NaN;
+  const isBeforeStart = !metaLoading && !isNaN(startMs) && now < startMs;
 
   useEffect(() => {
-    if (!contestId || !taskId) return;
-    setLoading(true);
+    if (!isBeforeStart) return;
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isBeforeStart]);
+
+  // 2. 開始時刻以降になってから初めて問題文と設定を取得する
+  useEffect(() => {
+    if (!contestId || !taskId || metaLoading || isBeforeStart) return;
+    setProblemLoading(true);
     const baseUrl = import.meta.env.BASE_URL;
 
     const fetchMd = fetch(`${baseUrl}contests/${contestId}/problems/${taskId}/statement.md`)
@@ -59,15 +131,47 @@ export default function ProblemDetail() {
     Promise.all([fetchMd, fetchConfig]).then(([mdText, cfg]) => {
       setContent(mdText);
       setConfig(cfg);
-      setLoading(false);
+      setProblemLoading(false);
     });
-  }, [contestId, taskId]);
+  }, [contestId, taskId, metaLoading, isBeforeStart]);
 
-  if (loading) {
+  if (metaLoading || problemLoading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}>
         <CircularProgress />
       </Box>
+    );
+  }
+
+  if (isBeforeStart && meta) {
+    return (
+      <Container maxWidth="lg">
+        <Box sx={{ mb: 2 }}>
+          <Button component={Link} to={`/contests/${contestId}`} variant="text" size="small">
+            ← コンテストページへ戻る
+          </Button>
+        </Box>
+
+        <Card elevation={2}>
+          <CardContent sx={{ p: 5, textAlign: 'center' }}>
+            <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 1 }}>
+              コンテスト開始前のため閲覧できません
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+              開始時刻（{formatDateTime(meta.start_time)}）になると自動で問題文が表示されます。
+            </Typography>
+            <Typography
+              variant="h4"
+              sx={{ fontFamily: 'monospace', fontWeight: 'bold', color: '#0969da', mb: 3 }}
+            >
+              開始まで {formatCountdown(startMs - now)}
+            </Typography>
+            <Button component={Link} to={`/contests/${contestId}`} variant="outlined">
+              コンテスト概要へ戻る
+            </Button>
+          </CardContent>
+        </Card>
+      </Container>
     );
   }
 

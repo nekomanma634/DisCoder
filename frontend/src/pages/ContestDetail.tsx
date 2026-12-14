@@ -38,11 +38,39 @@ interface ContestMeta {
 const stripFrontmatter = (md: string) =>
   md.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ja-JP', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function formatCountdown(diffMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(diffMs / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (days > 0) {
+    return `${days}日 ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
 export default function ContestDetail() {
   const { contestId } = useParams();
   const [content, setContent] = useState('');
   const [meta, setMeta] = useState<ContestMeta | null>(null);
   const [loading, setLoading] = useState(true);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (!contestId) return;
@@ -74,9 +102,21 @@ export default function ContestDetail() {
     Promise.all([fetchMd, fetchMeta]).then(([mdText, metaData]) => {
       setContent(mdText);
       setMeta(metaData);
+      setNow(Date.now());
       setLoading(false);
     });
   }, [contestId]);
+
+  const startMs = meta?.start_time ? new Date(meta.start_time).getTime() : NaN;
+  const isBeforeStart = !isNaN(startMs) && now < startMs;
+
+  useEffect(() => {
+    if (!isBeforeStart) return;
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isBeforeStart]);
 
   if (loading) {
     return (
@@ -129,7 +169,31 @@ export default function ContestDetail() {
           </Typography>
           <Divider sx={{ mb: 2 }} />
 
-          {!meta || meta.problems.length === 0 ? (
+          {isBeforeStart && meta ? (
+            <Box
+              sx={{
+                py: 4,
+                px: 2,
+                textAlign: 'center',
+                bgcolor: '#f6f8fa',
+                border: '1px solid #d0d7de',
+                borderRadius: 1.5,
+              }}
+            >
+              <Typography variant="subtitle1" sx={{ fontWeight: 'bold', mb: 0.75 }}>
+                コンテスト開始前です
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                問題一覧は開始時刻（{formatDateTime(meta.start_time)}）になると自動で公開されます。
+              </Typography>
+              <Typography
+                variant="h5"
+                sx={{ fontFamily: 'monospace', fontWeight: 'bold', color: '#0969da' }}
+              >
+                開始まで {formatCountdown(startMs - now)}
+              </Typography>
+            </Box>
+          ) : !meta || meta.problems.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
               このコンテストにはまだ問題が登録されていません。
             </Typography>
