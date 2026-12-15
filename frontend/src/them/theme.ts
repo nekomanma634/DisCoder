@@ -4,8 +4,11 @@ import { COLORS } from '../constants/tokens';
 export const discoderTheme = createTheme({
   palette: {
     mode: 'light',
-    primary: {
-      main: COLORS.link,
+    primary: { main: '#2C3E50' },
+    secondary: { main: '#3498DB' },
+    background: {
+      default: '#F5F7FA',
+      paper: COLORS.bgSurface,
     },
     text: {
       primary: COLORS.textPrimary,
@@ -13,29 +16,16 @@ export const discoderTheme = createTheme({
       disabled: COLORS.textMuted,
     },
     divider: COLORS.border,
-    background: {
-      default: COLORS.bgSubtle,
-      paper: COLORS.bgSurface,
-    },
-    success: {
-      main: COLORS.success,
-    },
-    error: {
-      main: COLORS.danger,
-    },
-    warning: {
-      main: COLORS.warning,
-    },
   },
-  shape: {
-    borderRadius: 6,
+  typography: {
+    fontFamily:
+      '"Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif',
   },
   components: {
     MuiPaper: {
       styleOverrides: {
         outlined: {
           borderColor: COLORS.border,
-          backgroundColor: COLORS.bgSurface,
         },
       },
     },
@@ -71,20 +61,6 @@ export const discoderTheme = createTheme({
       styleOverrides: {
         root: {
           backgroundColor: COLORS.bgSubtle,
-        },
-      },
-    },
-    MuiTableCell: {
-      styleOverrides: {
-        root: {
-          borderBottomColor: COLORS.borderSubtle,
-        },
-      },
-    },
-    MuiButton: {
-      styleOverrides: {
-        root: {
-          textTransform: 'none',
         },
       },
     },
