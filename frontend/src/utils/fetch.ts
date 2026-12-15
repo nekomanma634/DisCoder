@@ -1,6 +1,9 @@
 export const stripFrontmatter = (md: string): string =>
   md.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 
+export const isAbortError = (err: unknown): boolean =>
+  err instanceof DOMException && err.name === 'AbortError';
+
 const isInvalidPublicResponse = (res: Response): boolean => {
   const contentType = res.headers.get('content-type') || '';
   return !res.ok || contentType.includes('text/html');
@@ -11,11 +14,19 @@ export const buildPublicUrl = (path: string, cacheBust = false): string => {
   return cacheBust ? `${url}?t=${Date.now()}` : url;
 };
 
+export interface FetchPublicOptions {
+  cacheBust?: boolean;
+  notFoundMessage?: string;
+  signal?: AbortSignal;
+}
+
 export async function fetchPublicJson<T>(
   path: string,
-  options?: { cacheBust?: boolean; notFoundMessage?: string }
+  options?: FetchPublicOptions
 ): Promise<T> {
-  const res = await fetch(buildPublicUrl(path, options?.cacheBust));
+  const res = await fetch(buildPublicUrl(path, options?.cacheBust), {
+    signal: options?.signal,
+  });
   if (isInvalidPublicResponse(res)) {
     throw new Error(options?.notFoundMessage ?? `${path} not found`);
   }
@@ -25,11 +36,12 @@ export async function fetchPublicJson<T>(
 export async function fetchPublicJsonOrDefault<T>(
   path: string,
   fallback: T,
-  options?: { cacheBust?: boolean }
+  options?: Omit<FetchPublicOptions, 'notFoundMessage'>
 ): Promise<T> {
   try {
     return await fetchPublicJson<T>(path, options);
-  } catch {
+  } catch (err) {
+    if (isAbortError(err) || options?.signal?.aborted) throw err;
     return fallback;
   }
 }
@@ -37,15 +49,18 @@ export async function fetchPublicJsonOrDefault<T>(
 export async function fetchPublicMarkdown(
   path: string,
   fallbackMarkdown: string,
-  options?: { cacheBust?: boolean }
+  options?: Omit<FetchPublicOptions, 'notFoundMessage'>
 ): Promise<string> {
   try {
-    const res = await fetch(buildPublicUrl(path, options?.cacheBust));
+    const res = await fetch(buildPublicUrl(path, options?.cacheBust), {
+      signal: options?.signal,
+    });
     if (isInvalidPublicResponse(res)) {
       throw new Error('Markdown not found');
     }
     return stripFrontmatter(await res.text());
-  } catch {
+  } catch (err) {
+    if (isAbortError(err) || options?.signal?.aborted) throw err;
     return fallbackMarkdown;
   }
 }

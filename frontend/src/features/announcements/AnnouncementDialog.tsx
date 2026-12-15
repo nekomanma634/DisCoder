@@ -10,31 +10,11 @@ import {
   Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
-import MarkdownRenderer from './MarkdownRenderer';
-import type { AnnouncementItem } from '../types/discoder';
-import { formatDateTimeYmdHm } from '../utils/format';
-
-export function getAnnouncementTagStyle(tag: string) {
-  switch (tag) {
-    case '更新':
-    case 'アップデート':
-      return { color: '#1a7f37', borderColor: '#82cc99', bgcolor: '#f0fdf4' };
-    case '告知':
-    case 'お知らせ':
-    case 'ニュース':
-      return { color: '#0969da', borderColor: '#80ccff', bgcolor: '#f0f7ff' };
-    case '重要':
-    case '緊急':
-    case '障害':
-      return { color: '#cf222e', borderColor: '#ff8182', bgcolor: '#fff5f5' };
-    case 'メンテ':
-    case 'メンテナンス':
-      return { color: '#9a6700', borderColor: '#d4a72c', bgcolor: '#fffbeb' };
-    case '雑用':
-    default:
-      return { color: '#57606a', borderColor: '#d0d7de', bgcolor: '#ffffff' };
-  }
-}
+import MarkdownRenderer from '../../components/MarkdownRenderer';
+import { ACTION_BUTTON_SX, COLORS, FLAT_DIALOG_SLOT_PROPS } from '../../constants/tokens';
+import type { AnnouncementItem } from '../../types/discoder';
+import { formatDateTimeYmdHm } from '../../utils/format';
+import { getAnnouncementTagStyle } from './tagStyle';
 
 interface AnnouncementDialogProps {
   announcement: AnnouncementItem | null;
@@ -48,16 +28,7 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
       onClose={onClose}
       maxWidth="md"
       fullWidth
-      slotProps={{
-        paper: {
-          elevation: 0,
-          sx: {
-            borderRadius: 1.5,
-            border: '1px solid #d0d7de',
-            overflow: 'hidden',
-          },
-        },
-      }}
+      slotProps={FLAT_DIALOG_SLOT_PROPS}
     >
       {announcement && (() => {
         const tagStyle = getAnnouncementTagStyle(announcement.tag);
@@ -67,7 +38,7 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
               sx={{
                 px: 2.5,
                 py: 1.5,
-                bgcolor: '#f6f8fa',
+                bgcolor: COLORS.bgSubtle,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -92,16 +63,16 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                 >
                   {announcement.tag}
                 </Box>
-                <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#24292f' }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700, color: COLORS.textPrimary }}>
                   {announcement.title}
                 </Typography>
               </Box>
               <IconButton size="small" onClick={onClose} aria-label="閉じる">
-                <CloseIcon sx={{ fontSize: 18, color: '#57606a' }} />
+                <CloseIcon sx={{ fontSize: 18, color: COLORS.textSecondary }} />
               </IconButton>
             </DialogTitle>
 
-            <DialogContent dividers sx={{ px: 2.5, py: 2.25, borderColor: '#d0d7de' }}>
+            <DialogContent dividers sx={{ px: 2.5, py: 2.25, borderColor: COLORS.border }}>
               {/* 投稿日時・投稿者メタ情報 */}
               <Box
                 sx={{
@@ -112,7 +83,7 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                   gap: 1,
                   pb: 1.5,
                   mb: 2,
-                  borderBottom: '1px solid #eaeef2',
+                  borderBottom: `1px solid ${COLORS.borderSubtle}`,
                 }}
               >
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -125,13 +96,13 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                       >
                         {announcement.author_name.slice(0, 1).toUpperCase()}
                       </Avatar>
-                      <Typography variant="caption" sx={{ fontWeight: 600, color: '#24292f' }}>
+                      <Typography variant="caption" sx={{ fontWeight: 600, color: COLORS.textPrimary }}>
                         {announcement.author_name}
                       </Typography>
                     </>
                   )}
                 </Box>
-                <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#57606a' }}>
+                <Typography variant="caption" sx={{ fontFamily: 'monospace', color: COLORS.textSecondary }}>
                   投稿: {formatDateTimeYmdHm(announcement.published_at)}
                   {announcement.edited_at &&
                     ` (編集: ${formatDateTimeYmdHm(announcement.edited_at)})`}
@@ -143,7 +114,7 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                 <Box
                   sx={{
                     fontSize: '0.9rem',
-                    color: '#24292f',
+                    color: COLORS.textPrimary,
                     '& p:first-of-type': { mt: 0 },
                     '& p:last-of-type': { mb: 0 },
                   }}
@@ -151,7 +122,7 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                   <MarkdownRenderer content={announcement.body} />
                 </Box>
               ) : (
-                <Typography variant="body2" sx={{ color: '#57606a' }}>
+                <Typography variant="body2" sx={{ color: COLORS.textSecondary }}>
                   本文はありません。
                 </Typography>
               )}
@@ -170,8 +141,8 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                         maxHeight: 420,
                         objectFit: 'contain',
                         borderRadius: 1,
-                        border: '1px solid #d0d7de',
-                        bgcolor: '#f6f8fa',
+                        border: `1px solid ${COLORS.border}`,
+                        bgcolor: COLORS.bgSubtle,
                       }}
                     />
                   ))}
@@ -183,7 +154,7 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
               sx={{
                 px: 2.5,
                 py: 1.25,
-                bgcolor: '#f6f8fa',
+                bgcolor: COLORS.bgSubtle,
                 justifyContent: announcement.discord_url ? 'space-between' : 'flex-end',
               }}
             >
@@ -194,22 +165,12 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                   target="_blank"
                   rel="noopener noreferrer"
                   size="small"
-                  sx={{ color: '#0969da', textTransform: 'none' }}
+                  sx={{ color: COLORS.link, textTransform: 'none' }}
                 >
                   Discord で開く ↗
                 </Button>
               )}
-              <Button
-                onClick={onClose}
-                size="small"
-                variant="outlined"
-                sx={{
-                  color: '#24292f',
-                  borderColor: '#d0d7de',
-                  bgcolor: '#ffffff',
-                  '&:hover': { bgcolor: '#f3f4f6', borderColor: '#afb8c1' },
-                }}
-              >
+              <Button onClick={onClose} size="small" variant="outlined" sx={ACTION_BUTTON_SX}>
                 閉じる
               </Button>
             </DialogActions>

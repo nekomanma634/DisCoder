@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Container,
@@ -12,45 +12,37 @@ import {
   Chip,
   Divider,
 } from '@mui/material';
-import MarkdownRenderer from '../components/MarkdownRenderer';
+import { discoderApi, type ProblemDetailBundle } from '../api/discoderApi';
 import CopyableCodeBlock from '../components/CopyableCodeBlock';
 import LoadingSpinner from '../components/LoadingSpinner';
-import type { ProblemConfig } from '../types/discoder';
-import { fetchPublicJsonOrDefault, fetchPublicMarkdown } from '../utils/fetch';
+import MarkdownRenderer from '../components/MarkdownRenderer';
+import { ROUTES } from '../constants/routes';
+import { useAsyncData } from '../hooks/useAsyncData';
 
-const NOT_FOUND_MARKDOWN = '### 404\n問題のMarkdownファイルが見つかりません。';
+const INITIAL_PROBLEM: ProblemDetailBundle = { content: '', config: null };
 
 export default function ProblemDetail() {
   const { contestId, taskId } = useParams();
-  const [content, setContent] = useState('');
-  const [config, setConfig] = useState<ProblemConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const safeContestId = contestId ?? '';
+  const safeTaskId = taskId ?? '';
   const [tabIndex, setTabIndex] = useState(0);
 
-  useEffect(() => {
-    if (!contestId || !taskId) return;
-    setLoading(true);
-
-    const problemBasePath = `contests/${contestId}/problems/${taskId}`;
-
-    Promise.all([
-      fetchPublicMarkdown(`${problemBasePath}/statement.md`, NOT_FOUND_MARKDOWN),
-      fetchPublicJsonOrDefault<ProblemConfig | null>(`${problemBasePath}/config.json`, null),
-    ]).then(([mdText, cfg]) => {
-      setContent(mdText);
-      setConfig(cfg);
-      setLoading(false);
-    });
-  }, [contestId, taskId]);
+  const { data, loading } = useAsyncData(
+    (signal) => discoderApi.getProblemDetail(safeContestId, safeTaskId, signal),
+    [safeContestId, safeTaskId],
+    { initialData: INITIAL_PROBLEM, enabled: Boolean(contestId && taskId) }
+  );
 
   if (loading) {
     return <LoadingSpinner mt={10} />;
   }
 
+  const { content, config } = data;
+
   return (
     <Container maxWidth="lg">
       <Box sx={{ mb: 2 }}>
-        <Button component={Link} to={`/contests/${contestId}`} variant="text" size="small">
+        <Button component={Link} to={ROUTES.contestDetail(safeContestId)} variant="text" size="small">
           ← コンテストページへ戻る
         </Button>
       </Box>

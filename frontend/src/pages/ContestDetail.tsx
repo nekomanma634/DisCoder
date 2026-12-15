@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Container,
@@ -16,49 +15,41 @@ import {
   TableRow,
   Paper,
 } from '@mui/material';
-import MarkdownRenderer from '../components/MarkdownRenderer';
+import { discoderApi, type ContestDetailBundle } from '../api/discoderApi';
 import LoadingSpinner from '../components/LoadingSpinner';
-import type { ContestMeta } from '../types/discoder';
-import { fetchPublicJsonOrDefault, fetchPublicMarkdown } from '../utils/fetch';
+import MarkdownRenderer from '../components/MarkdownRenderer';
+import { ROUTES } from '../constants/routes';
+import { COLORS } from '../constants/tokens';
+import { useAsyncData } from '../hooks/useAsyncData';
 
-const NOT_FOUND_MARKDOWN =
-  '### 404\nお探しのコンテストMarkdownファイルが見つかりません。Goの `/export_web` コマンドが実行されているか確認してください。';
+const INITIAL_DETAIL: ContestDetailBundle = { content: '', meta: null };
 
 export default function ContestDetail() {
   const { contestId } = useParams();
-  const [content, setContent] = useState('');
-  const [meta, setMeta] = useState<ContestMeta | null>(null);
-  const [loading, setLoading] = useState(true);
+  const safeContestId = contestId ?? '';
 
-  useEffect(() => {
-    if (!contestId) return;
-    setLoading(true);
-
-    Promise.all([
-      fetchPublicMarkdown(`contests/${contestId}/contest.md`, NOT_FOUND_MARKDOWN),
-      fetchPublicJsonOrDefault<ContestMeta | null>(`contests/${contestId}/meta.json`, null),
-    ]).then(([mdText, metaData]) => {
-      setContent(mdText);
-      setMeta(metaData);
-      setLoading(false);
-    });
-  }, [contestId]);
+  const { data, loading } = useAsyncData(
+    (signal) => discoderApi.getContestDetail(safeContestId, signal),
+    [safeContestId],
+    { initialData: INITIAL_DETAIL, enabled: Boolean(contestId) }
+  );
 
   if (loading) {
     return <LoadingSpinner mt={10} />;
   }
 
+  const { content, meta } = data;
   const problems = meta?.problems ?? [];
 
   return (
     <Container maxWidth="lg">
       <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Button component={Link} to="/" variant="text" size="small">
+        <Button component={Link} to={ROUTES.home} variant="text" size="small">
           ← ホームへ戻る
         </Button>
         <Button
           component={Link}
-          to={`/contests/${contestId}/ranking`}
+          to={ROUTES.contestRanking(safeContestId)}
           variant="outlined"
           color="primary"
         >
@@ -100,7 +91,7 @@ export default function ContestDetail() {
           ) : (
             <TableContainer component={Paper} variant="outlined">
               <Table>
-                <TableHead sx={{ bgcolor: '#f8f9fa' }}>
+                <TableHead sx={{ bgcolor: COLORS.bgTableHeadLegacy }}>
                   <TableRow>
                     <TableCell>問題ID</TableCell>
                     <TableCell>問題名</TableCell>
@@ -119,7 +110,7 @@ export default function ContestDetail() {
                       <TableCell>
                         <Typography
                           component={Link}
-                          to={`/contests/${contestId}/tasks/${prob.id}`}
+                          to={ROUTES.problemDetail(safeContestId, prob.id)}
                           color="primary"
                           sx={{ textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
                         >
@@ -132,7 +123,7 @@ export default function ContestDetail() {
                       <TableCell align="center">
                         <Button
                           component={Link}
-                          to={`/contests/${contestId}/tasks/${prob.id}`}
+                          to={ROUTES.problemDetail(safeContestId, prob.id)}
                           variant="contained"
                           color="secondary"
                           size="small"

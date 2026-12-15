@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  Container,
-  Typography,
-  Box,
+  Alert,
   Avatar,
+  Box,
+  Container,
   LinearProgress,
   Table,
   TableBody,
@@ -12,37 +11,38 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Alert,
+  Typography,
 } from '@mui/material';
+import { discoderApi } from '../api/discoderApi';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Panel from '../components/Panel';
-import RatingChart from '../components/RatingChart';
+import RoleBadge from '../components/RoleBadge';
+import { getNextTierInfo, getTierByRating } from '../constants/rating';
+import { ROUTES } from '../constants/routes';
+import { COLORS, INLINE_LINK_SX } from '../constants/tokens';
+import RatingChart from '../features/users/RatingChart';
+import { useAsyncData } from '../hooks/useAsyncData';
 import type { UserDetail } from '../types/discoder';
-import { fetchPublicJson } from '../utils/fetch';
-import { formatDateYmd, getNextTierInfo, getTierByRating } from '../utils/format';
+import { formatDateYmd } from '../utils/format';
 
 export default function UserProfile() {
   const { discordId } = useParams();
-  const [user, setUser] = useState<UserDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const safeDiscordId = discordId ?? '';
 
-  useEffect(() => {
-    if (!discordId) return;
-    setLoading(true);
-    setErrorMsg(null);
-
-    fetchPublicJson<UserDetail>(`users/${discordId}.json`, {
-      cacheBust: true,
-      notFoundMessage: 'ユーザー情報が見つかりません。',
-    })
-      .then((data) => setUser(data))
-      .catch((err) => {
-        setUser(null);
-        setErrorMsg(err instanceof Error ? err.message : '読み込みに失敗しました。');
-      })
-      .finally(() => setLoading(false));
-  }, [discordId]);
+  const {
+    data: user,
+    loading,
+    error: errorMsg,
+  } = useAsyncData<UserDetail | null>(
+    (signal) => discoderApi.getUserDetail(safeDiscordId, signal),
+    [safeDiscordId],
+    {
+      initialData: null,
+      enabled: Boolean(discordId),
+      resetOnError: true,
+      defaultErrorMessage: '読み込みに失敗しました。',
+    }
+  );
 
   if (loading) {
     return <LoadingSpinner size={26} mt={10} />;
@@ -52,12 +52,7 @@ export default function UserProfile() {
     return (
       <Container maxWidth="lg" sx={{ py: 1 }}>
         <Box sx={{ mb: 2 }}>
-          <Typography
-            component={Link}
-            to="/ranking"
-            variant="body2"
-            sx={{ color: '#0969da', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
-          >
+          <Typography component={Link} to={ROUTES.ranking} variant="body2" sx={INLINE_LINK_SX}>
             ← ランキングへ戻る
           </Typography>
         </Box>
@@ -77,18 +72,13 @@ export default function UserProfile() {
     <Container maxWidth="lg" sx={{ py: 1 }}>
       {/* パンくず・戻りリンク */}
       <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
-        <Typography
-          component={Link}
-          to="/ranking"
-          variant="caption"
-          sx={{ color: '#0969da', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
-        >
+        <Typography component={Link} to={ROUTES.ranking} variant="caption" sx={INLINE_LINK_SX}>
           ランキング
         </Typography>
-        <Typography variant="caption" sx={{ color: '#8c959f' }}>
+        <Typography variant="caption" sx={{ color: COLORS.textMuted }}>
           /
         </Typography>
-        <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
+        <Typography variant="caption" sx={{ color: COLORS.textSecondary, fontFamily: 'monospace' }}>
           {user.username}
         </Typography>
       </Box>
@@ -113,7 +103,7 @@ export default function UserProfile() {
                 sx={{
                   width: 64,
                   height: 64,
-                  border: `2px solid ${isRated ? user.color_hex : '#d0d7de'}`,
+                  border: `2px solid ${isRated ? user.color_hex : COLORS.border}`,
                   fontSize: '1.5rem',
                   flexShrink: 0,
                 }}
@@ -128,48 +118,31 @@ export default function UserProfile() {
                     noWrap
                     sx={{
                       fontWeight: 700,
-                      color: isRated ? user.color_hex : '#24292f',
+                      color: isRated ? user.color_hex : COLORS.textPrimary,
                       lineHeight: 1.3,
                     }}
                   >
                     {user.display_name}
                   </Typography>
-                  {(user.role === 'admin' || user.role === 'staff') && (
-                    <Box
-                      component="span"
-                      sx={{
-                        px: 0.7,
-                        py: 0.05,
-                        borderRadius: 0.75,
-                        border: '1px solid',
-                        borderColor: user.role === 'admin' ? '#cf222e' : '#9a6700',
-                        color: user.role === 'admin' ? '#cf222e' : '#9a6700',
-                        fontSize: '0.68rem',
-                        fontWeight: 600,
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {user.role === 'admin' ? 'Admin' : 'Staff'}
-                    </Box>
-                  )}
+                  <RoleBadge role={user.role} variant="tag" />
                 </Box>
-                <Typography variant="caption" sx={{ color: '#57606a', display: 'block' }} noWrap>
+                <Typography variant="caption" sx={{ color: COLORS.textSecondary, display: 'block' }} noWrap>
                   @{user.username}
                 </Typography>
               </Box>
             </Box>
 
             {/* Key-Value 基本情報テーブル */}
-            <TableContainer sx={{ borderTop: '1px solid #d0d7de' }}>
+            <TableContainer sx={{ borderTop: `1px solid ${COLORS.border}` }}>
               <Table size="small">
                 <TableBody
                   sx={{
-                    '& td, & th': { py: 1.05, px: 2, borderColor: '#eaeef2', fontSize: '0.84rem' },
+                    '& td, & th': { py: 1.05, px: 2, borderColor: COLORS.borderSubtle, fontSize: '0.84rem' },
                     '& tr:last-child td, & tr:last-child th': { borderBottom: 0 },
                   }}
                 >
                   <TableRow>
-                    <TableCell component="th" sx={{ color: '#57606a', width: '44%' }}>
+                    <TableCell component="th" sx={{ color: COLORS.textSecondary, width: '44%' }}>
                       レーティング
                     </TableCell>
                     <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
@@ -180,7 +153,7 @@ export default function UserProfile() {
                             <span
                               style={{
                                 fontSize: '0.75rem',
-                                color: latestItem.diff >= 0 ? '#1a7f37' : '#cf222e',
+                                color: latestItem.diff >= 0 ? COLORS.success : COLORS.danger,
                               }}
                             >
                               ({latestItem.diff >= 0 ? '+' : ''}
@@ -189,31 +162,31 @@ export default function UserProfile() {
                           )}
                         </Box>
                       ) : (
-                        <span style={{ color: '#8c959f' }}>Unrated</span>
+                        <span style={{ color: COLORS.textMuted }}>Unrated</span>
                       )}
                     </TableCell>
                   </TableRow>
 
                   <TableRow>
-                    <TableCell component="th" sx={{ color: '#57606a' }}>
+                    <TableCell component="th" sx={{ color: COLORS.textSecondary }}>
                       最高レート
                     </TableCell>
                     <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
                       {isRated ? (
                         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                           <span style={{ color: maxTier.color }}>{user.max_rating}</span>
-                          <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'sans-serif' }}>
+                          <Typography variant="caption" sx={{ color: COLORS.textSecondary, fontFamily: 'sans-serif' }}>
                             ({maxTier.name})
                           </Typography>
                         </Box>
                       ) : (
-                        <span style={{ color: '#8c959f' }}>-</span>
+                        <span style={{ color: COLORS.textMuted }}>-</span>
                       )}
                     </TableCell>
                   </TableRow>
 
                   <TableRow>
-                    <TableCell component="th" sx={{ color: '#57606a' }}>
+                    <TableCell component="th" sx={{ color: COLORS.textSecondary }}>
                       ランク
                     </TableCell>
                     <TableCell align="right">
@@ -228,7 +201,11 @@ export default function UserProfile() {
                         />
                         <Typography
                           variant="body2"
-                          sx={{ fontWeight: 600, color: isRated ? user.color_hex : '#57606a', fontSize: '0.84rem' }}
+                          sx={{
+                            fontWeight: 600,
+                            color: isRated ? user.color_hex : COLORS.textSecondary,
+                            fontSize: '0.84rem',
+                          }}
                         >
                           {user.color}
                         </Typography>
@@ -237,28 +214,28 @@ export default function UserProfile() {
                   </TableRow>
 
                   <TableRow>
-                    <TableCell component="th" sx={{ color: '#57606a' }}>
+                    <TableCell component="th" sx={{ color: COLORS.textSecondary }}>
                       参加回数
                     </TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 600, color: '#24292f' }}>
+                    <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 600, color: COLORS.textPrimary }}>
                       {user.rated_matches}
                     </TableCell>
                   </TableRow>
 
                   <TableRow>
-                    <TableCell component="th" sx={{ color: '#57606a' }}>
+                    <TableCell component="th" sx={{ color: COLORS.textSecondary }}>
                       累計 AC
                     </TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 700, color: '#1a7f37' }}>
+                    <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 700, color: COLORS.success }}>
                       {user.total_ac}
                     </TableCell>
                   </TableRow>
 
                   <TableRow>
-                    <TableCell component="th" sx={{ color: '#57606a' }}>
+                    <TableCell component="th" sx={{ color: COLORS.textSecondary }}>
                       登録日
                     </TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'monospace', color: '#57606a' }}>
+                    <TableCell align="right" sx={{ fontFamily: 'monospace', color: COLORS.textSecondary }}>
                       {formatDateYmd(user.registered_at)}
                     </TableCell>
                   </TableRow>
@@ -268,15 +245,15 @@ export default function UserProfile() {
 
             {/* 次の色までの進捗バー */}
             {nextTier && (
-              <Box sx={{ px: 2, py: 1.5, bgcolor: '#f6f8fa', borderTop: '1px solid #d0d7de' }}>
+              <Box sx={{ px: 2, py: 1.5, bgcolor: COLORS.bgSubtle, borderTop: `1px solid ${COLORS.border}` }}>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75 }}>
-                  <Typography variant="caption" sx={{ color: '#57606a' }}>
+                  <Typography variant="caption" sx={{ color: COLORS.textSecondary }}>
                     次の色:{' '}
                     <span style={{ color: nextTier.nextColor, fontWeight: 700 }}>
                       {nextTier.nextName} ({nextTier.nextMin})
                     </span>
                   </Typography>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 600, color: '#24292f' }}>
+                  <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 600, color: COLORS.textPrimary }}>
                     あと {nextTier.remaining}
                   </Typography>
                 </Box>
@@ -303,7 +280,7 @@ export default function UserProfile() {
           <Panel
             title="レーティング推移"
             action={
-              <Typography variant="caption" sx={{ color: '#57606a' }}>
+              <Typography variant="caption" sx={{ color: COLORS.textSecondary }}>
                 点にカーソルを合わせると詳細表示
               </Typography>
             }
@@ -316,20 +293,20 @@ export default function UserProfile() {
           <Panel
             title="コンテスト参加履歴"
             action={
-              <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#57606a' }}>
+              <Typography variant="caption" sx={{ fontFamily: 'monospace', color: COLORS.textSecondary }}>
                 {historyDesc.length} 件
               </Typography>
             }
           >
             {historyDesc.length === 0 ? (
-              <Typography variant="body2" sx={{ px: 2, py: 2.5, color: '#57606a' }}>
+              <Typography variant="body2" sx={{ px: 2, py: 2.5, color: COLORS.textSecondary }}>
                 参加済みのコンテスト履歴はありません。
               </Typography>
             ) : (
               <TableContainer sx={{ overflowX: 'auto' }}>
                 <Table size="small">
                   <TableHead>
-                    <TableRow sx={{ '& th': { color: '#57606a', fontWeight: 600, fontSize: '0.78rem' } }}>
+                    <TableRow sx={{ '& th': { color: COLORS.textSecondary, fontWeight: 600, fontSize: '0.78rem' } }}>
                       <TableCell sx={{ width: 105 }}>日付</TableCell>
                       <TableCell>コンテスト</TableCell>
                       <TableCell align="right" sx={{ width: 76 }}>順位</TableCell>
@@ -342,28 +319,23 @@ export default function UserProfile() {
                   <TableBody>
                     {historyDesc.map((h) => (
                       <TableRow key={h.contest_id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
-                        <TableCell sx={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: '0.8rem', color: '#57606a' }}>
+                        <TableCell sx={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: '0.8rem', color: COLORS.textSecondary }}>
                           {formatDateYmd(h.rated_at)}
                         </TableCell>
                         <TableCell>
                           <Typography
                             component={Link}
-                            to={`/contests/${h.contest_id}/ranking`}
+                            to={ROUTES.contestRanking(h.contest_id)}
                             variant="body2"
-                            sx={{
-                              color: '#0969da',
-                              fontWeight: 500,
-                              textDecoration: 'none',
-                              '&:hover': { textDecoration: 'underline' },
-                            }}
+                            sx={{ ...INLINE_LINK_SX, fontWeight: 500 }}
                           >
                             {h.contest_title}
                           </Typography>
                         </TableCell>
-                        <TableCell align="right" sx={{ fontFamily: 'monospace', fontSize: '0.82rem', color: '#24292f' }}>
+                        <TableCell align="right" sx={{ fontFamily: 'monospace', fontSize: '0.82rem', color: COLORS.textPrimary }}>
                           {h.rank} / {h.participants_count}
                         </TableCell>
-                        <TableCell align="right" sx={{ fontFamily: 'monospace', fontSize: '0.82rem', color: '#24292f' }}>
+                        <TableCell align="right" sx={{ fontFamily: 'monospace', fontSize: '0.82rem', color: COLORS.textPrimary }}>
                           {h.score}
                         </TableCell>
                         <TableCell
@@ -394,7 +366,12 @@ export default function UserProfile() {
                             fontFamily: 'monospace',
                             fontWeight: 700,
                             fontSize: '0.82rem',
-                            color: h.diff > 0 ? '#1a7f37' : h.diff < 0 ? '#cf222e' : '#57606a',
+                            color:
+                              h.diff > 0
+                                ? COLORS.success
+                                : h.diff < 0
+                                  ? COLORS.danger
+                                  : COLORS.textSecondary,
                           }}
                         >
                           {h.diff > 0 ? `+${h.diff}` : h.diff}

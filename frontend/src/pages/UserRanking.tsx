@@ -1,153 +1,69 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Container,
-  Card,
-  CardContent,
-  Typography,
+  Alert,
+  Avatar,
   Box,
   Button,
-  Divider,
+  Card,
+  CardContent,
   Chip,
-  TextField,
-  InputAdornment,
+  Container,
+  Divider,
   FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
   FormControlLabel,
+  InputLabel,
+  MenuItem,
+  Paper,
+  Select,
   Switch,
-  Avatar,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  Paper,
-  Alert,
+  Typography,
 } from '@mui/material';
-import SearchIcon from '@mui/icons-material/Search';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import { discoderApi } from '../api/discoderApi';
 import LoadingSpinner from '../components/LoadingSpinner';
+import RoleBadge from '../components/RoleBadge';
+import SearchField from '../components/SearchField';
+import { ROUTES } from '../constants/routes';
+import { COLORS } from '../constants/tokens';
+import {
+  buildRankedUsers,
+  getRankBadge,
+  getRowBgColor,
+  type UserSortKey,
+} from '../features/users/logic';
+import { useAsyncData } from '../hooks/useAsyncData';
 import type { UserSummary, UsersIndexData } from '../types/discoder';
-import { fetchPublicJson } from '../utils/fetch';
 import { formatDateTimeJp } from '../utils/format';
 
 export type { UserSummary };
 
-type SortKey = 'rating' | 'max_rating' | 'total_ac' | 'rated_matches';
-
-const RANK_BADGES: Record<number, string> = {
-  1: '🥇 1',
-  2: '🥈 2',
-  3: '🥉 3',
-};
-
-const RANK_ROW_BG: Record<number, string> = {
-  1: 'rgba(255, 215, 0, 0.10)',
-  2: 'rgba(192, 192, 192, 0.12)',
-  3: 'rgba(205, 127, 50, 0.08)',
-};
-
-const ROLE_CHIP_CONFIG: Record<string, { label: string; color: 'error' | 'warning' }> = {
-  admin: { label: 'Admin', color: 'error' },
-  staff: { label: 'Staff', color: 'warning' },
-};
-
-function getRankBadge(rank: number): string {
-  return RANK_BADGES[rank] ?? String(rank);
-}
-
-function getRowBgColor(rank: number): string | undefined {
-  return RANK_ROW_BG[rank];
-}
-
-function buildRankedUsers(
-  rawUsers: UserSummary[],
-  sortKey: SortKey,
-  showUnrated: boolean,
-  searchQuery: string
-): { user: UserSummary; rank: number }[] {
-  const users = [...rawUsers];
-  const isRatingSort = sortKey === 'rating' || sortKey === 'max_rating';
-
-  users.sort((a, b) => {
-    // Unrated を下位に配置（現在レート・最高レート順のとき）
-    if (isRatingSort) {
-      const aRated = a.rated_matches > 0 ? 1 : 0;
-      const bRated = b.rated_matches > 0 ? 1 : 0;
-      if (aRated !== bRated) return bRated - aRated;
-    }
-
-    const diff = b[sortKey] - a[sortKey];
-    if (diff !== 0) return diff;
-    if (b.rating !== a.rating) return b.rating - a.rating;
-    if (b.total_ac !== a.total_ac) return b.total_ac - a.total_ac;
-    return a.display_name.localeCompare(b.display_name);
-  });
-
-  // 同スコアは同順位として番号付け
-  const withRank: { user: UserSummary; rank: number }[] = [];
-  for (let idx = 0; idx < users.length; idx++) {
-    const u = users[idx];
-    let rank = idx + 1;
-    if (idx > 0) {
-      const prev = users[idx - 1];
-      const sameValue = prev[sortKey] === u[sortKey];
-      const sameRated = !isRatingSort || (prev.rated_matches > 0) === (u.rated_matches > 0);
-      if (sameValue && sameRated) {
-        rank = withRank[idx - 1].rank;
-      }
-    }
-    withRank.push({ user: u, rank });
-  }
-
-  const q = searchQuery.trim().toLowerCase();
-  return withRank.filter(({ user }) => {
-    if (!showUnrated && user.rated_matches === 0) return false;
-    if (!q) return true;
-    return (
-      user.display_name.toLowerCase().includes(q) ||
-      user.username.toLowerCase().includes(q) ||
-      user.discord_id.includes(q)
-    );
-  });
-}
-
 export default function UserRanking() {
-  const [data, setData] = useState<UsersIndexData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortKey, setSortKey] = useState<SortKey>('rating');
+  const [sortKey, setSortKey] = useState<UserSortKey>('rating');
   const [showUnrated, setShowUnrated] = useState(true);
 
-  const fetchUsers = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-
-    try {
-      const json = await fetchPublicJson<UsersIndexData>('users/index.json', {
-        cacheBust: true,
-        notFoundMessage: 'ユーザーランキングデータ (users/index.json) が見つかりません。',
-      });
-      setData(json);
-    } catch (err) {
-      setData(null);
-      setErrorMsg(
-        err instanceof Error ? err.message : 'ユーザーランキングの読み込みに失敗しました。'
-      );
-    } finally {
-      setLoading(false);
+  const {
+    data,
+    loading,
+    error: errorMsg,
+    refetch: fetchUsers,
+  } = useAsyncData<UsersIndexData | null>(
+    (signal) => discoderApi.getUsersIndex(signal),
+    [],
+    {
+      initialData: null,
+      resetOnError: true,
+      defaultErrorMessage: 'ユーザーランキングの読み込みに失敗しました。',
     }
-  }, []);
-
-  useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
+  );
 
   const rankedUsers = useMemo(
     () => buildRankedUsers(data?.users ?? [], sortKey, showUnrated, searchQuery),
@@ -188,20 +104,10 @@ export default function UserRanking() {
             </Box>
 
             <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
-              <TextField
-                size="small"
-                placeholder="ユーザー名で検索"
+              <SearchField
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                slotProps={{
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchIcon fontSize="small" color="action" />
-                      </InputAdornment>
-                    ),
-                  },
-                }}
+                onChange={setSearchQuery}
+                placeholder="ユーザー名で検索"
               />
 
               <FormControl size="small" sx={{ minWidth: 150 }}>
@@ -210,7 +116,7 @@ export default function UserRanking() {
                   labelId="user-sort-label"
                   value={sortKey}
                   label="並び順"
-                  onChange={(e) => setSortKey(e.target.value as SortKey)}
+                  onChange={(e) => setSortKey(e.target.value as UserSortKey)}
                 >
                   <MenuItem value="rating">レーティング順</MenuItem>
                   <MenuItem value="max_rating">最高レート順</MenuItem>
@@ -265,7 +171,7 @@ export default function UserRanking() {
             <>
               <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
                 <Table>
-                  <TableHead sx={{ bgcolor: '#f8f9fa' }}>
+                  <TableHead sx={{ bgcolor: COLORS.bgTableHeadLegacy }}>
                     <TableRow>
                       <TableCell align="center" sx={{ width: 80, fontWeight: 'bold' }}>
                         順位
@@ -290,7 +196,6 @@ export default function UserRanking() {
                       const isRated = user.rated_matches > 0;
                       const displayRank =
                         isRated || sortKey === 'total_ac' || sortKey === 'rated_matches';
-                      const roleChip = ROLE_CHIP_CONFIG[user.role];
 
                       return (
                         <TableRow
@@ -305,7 +210,7 @@ export default function UserRanking() {
                           <TableCell>
                             <Box
                               component={Link}
-                              to={`/users/${user.discord_id}`}
+                              to={ROUTES.userProfile(user.discord_id)}
                               sx={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -338,15 +243,7 @@ export default function UserRanking() {
                                   >
                                     {user.display_name}
                                   </Typography>
-                                  {roleChip && (
-                                    <Chip
-                                      label={roleChip.label}
-                                      size="small"
-                                      color={roleChip.color}
-                                      variant="outlined"
-                                      sx={{ height: 18, fontSize: '0.68rem' }}
-                                    />
-                                  )}
+                                  <RoleBadge role={user.role} variant="chip" />
                                 </Box>
                                 <Typography variant="caption" color="text.secondary">
                                   @{user.username}

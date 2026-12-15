@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Box, Paper, Typography } from '@mui/material';
-import type { RatingHistoryItem } from '../types/discoder';
-import { formatDateYmd, getTierByRating, RATING_COLOR_BANDS } from '../utils/format';
+import { getTierByRating, RATING_TIERS } from '../../constants/rating';
+import { COLORS } from '../../constants/tokens';
+import type { RatingHistoryItem } from '../../types/discoder';
+import { formatDateYmd } from '../../utils/format';
 
 interface RatingChartProps {
   history: RatingHistoryItem[];
@@ -19,7 +21,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
 
   if (history.length === 0) {
     return (
-      <Typography variant="body2" sx={{ py: 5, textAlign: 'center', color: '#57606a' }}>
+      <Typography variant="body2" sx={{ py: 5, textAlign: 'center', color: COLORS.textSecondary }}>
         レーティング対象のコンテスト履歴はまだありません。
       </Typography>
     );
@@ -81,7 +83,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
 
           {/* 色帯背景 */}
           <g clipPath="url(#rating-plot-clip)">
-            {RATING_COLOR_BANDS.map((band) => {
+            {RATING_TIERS.map((band) => {
               const topVal = Math.min(band.max, yMax);
               const botVal = Math.max(band.min, yMin);
               if (topVal <= botVal) return null;
@@ -119,7 +121,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                   y1={y}
                   x2={CHART_PAD.left + PLOT_W}
                   y2={y}
-                  stroke="#ffffff"
+                  stroke={COLORS.bgSurface}
                   strokeOpacity={0.85}
                   strokeWidth={1}
                 />
@@ -147,7 +149,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                 y1={CHART_PAD.top}
                 x2={activePoint.x}
                 y2={CHART_PAD.top + PLOT_H}
-                stroke="#24292f"
+                stroke={COLORS.textPrimary}
                 strokeOpacity={0.25}
                 strokeWidth={1}
                 strokeDasharray="3 3"
@@ -158,7 +160,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
             {points.length > 1 && (
               <polyline
                 fill="none"
-                stroke="#24292f"
+                stroke={COLORS.textPrimary}
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -176,7 +178,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
             rx={4}
             ry={4}
             fill="none"
-            stroke="#d0d7de"
+            stroke={COLORS.border}
             strokeWidth={1}
           />
 
@@ -190,7 +192,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                 y={y + 4}
                 textAnchor="end"
                 fontSize="11"
-                fill="#57606a"
+                fill={COLORS.textSecondary}
                 fontFamily="monospace"
               >
                 {v}
@@ -208,7 +210,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                 textAnchor="middle"
                 fontSize="10"
                 fontWeight="700"
-                fill="#ffffff"
+                fill={COLORS.bgSurface}
                 fontFamily="monospace"
               >
                 MAX {maxRating}
@@ -250,7 +252,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                   cy={p.y}
                   r={isHovered ? 6 : 4.8}
                   fill={p.tier.color}
-                  stroke="#ffffff"
+                  stroke={COLORS.bgSurface}
                   strokeWidth={1.8}
                   style={{ pointerEvents: 'none' }}
                 />
@@ -264,7 +266,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                       width={44}
                       height={18}
                       rx={3}
-                      fill="#ffffff"
+                      fill={COLORS.bgSurface}
                       stroke={p.tier.color}
                       strokeWidth={1.2}
                     />
@@ -293,7 +295,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                       textAnchor="middle"
                       fontSize="11"
                       fontWeight={isHovered ? '700' : '400'}
-                      fill={isHovered ? '#24292f' : '#57606a'}
+                      fill={isHovered ? COLORS.textPrimary : COLORS.textSecondary}
                       fontFamily="monospace"
                     >
                       {p.item.contest_id}
@@ -303,7 +305,7 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
                       y={CHART_PAD.top + PLOT_H + 32}
                       textAnchor="middle"
                       fontSize="9.5"
-                      fill="#8c959f"
+                      fill={COLORS.textMuted}
                       fontFamily="monospace"
                     >
                       {formatDateYmd(p.item.rated_at).slice(5)}
@@ -328,22 +330,22 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
             p: 1.5,
             minWidth: 210,
             borderRadius: 1.5,
-            borderColor: '#d0d7de',
+            borderColor: COLORS.border,
             bgcolor: 'rgba(255, 255, 255, 0.96)',
             boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
             pointerEvents: 'none',
             zIndex: 10,
           }}
         >
-          <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#57606a', display: 'block' }}>
+          <Typography variant="caption" sx={{ fontFamily: 'monospace', color: COLORS.textSecondary, display: 'block' }}>
             {formatDateYmd(activePoint.item.rated_at)} / {activePoint.item.contest_id}
           </Typography>
-          <Typography variant="body2" sx={{ fontWeight: 700, color: '#24292f', mb: 1 }}>
+          <Typography variant="body2" sx={{ fontWeight: 700, color: COLORS.textPrimary, mb: 1 }}>
             {activePoint.item.contest_title}
           </Typography>
           <Box
             sx={{
-              borderTop: '1px solid #eaeef2',
+              borderTop: `1px solid ${COLORS.borderSubtle}`,
               pt: 0.75,
               display: 'flex',
               flexDirection: 'column',
@@ -351,21 +353,21 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
             }}
           >
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <Typography variant="caption" sx={{ color: '#57606a' }}>
+              <Typography variant="caption" sx={{ color: COLORS.textSecondary }}>
                 Rating
               </Typography>
               <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
                 <span style={{ color: activePoint.tier.color, fontSize: '0.88rem' }}>
                   {activePoint.item.new_rating}
                 </span>{' '}
-                <span style={{ color: activePoint.item.diff >= 0 ? '#1a7f37' : '#cf222e' }}>
+                <span style={{ color: activePoint.item.diff >= 0 ? COLORS.success : COLORS.danger }}>
                   ({activePoint.item.diff >= 0 ? '+' : ''}
                   {activePoint.item.diff})
                 </span>
               </Typography>
             </Box>
             <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-              <Typography variant="caption" sx={{ color: '#57606a' }}>
+              <Typography variant="caption" sx={{ color: COLORS.textSecondary }}>
                 Performance
               </Typography>
               <Typography
@@ -380,10 +382,10 @@ export default function RatingChart({ history, maxRating }: RatingChartProps) {
               </Typography>
             </Box>
             <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-              <Typography variant="caption" sx={{ color: '#57606a' }}>
+              <Typography variant="caption" sx={{ color: COLORS.textSecondary }}>
                 順位 / 得点
               </Typography>
-              <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#24292f' }}>
+              <Typography variant="caption" sx={{ fontFamily: 'monospace', color: COLORS.textPrimary }}>
                 {activePoint.item.rank} / {activePoint.item.participants_count} ({activePoint.item.score}点)
               </Typography>
             </Box>
