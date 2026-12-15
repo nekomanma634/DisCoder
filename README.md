@@ -32,16 +32,20 @@ Discord のスラッシュコマンドから問題の登録・提出・ジャッ
 │   └── workflows/
 │       └── pages.yml         # GitHub Pages 自動テスト・ビルド・デプロイ
 ├── backend/                  # Go 製 Discord Bot・ジャッジ・集計・Git同期
-│   ├── main.go               # エントリポイント
-│   ├── commands.go           # スラッシュコマンド定義・ルーティング
-│   ├── handlers.go           # 各コマンド処理・Web用JSONエクスポート
-│   ├── judge.go              # サンドボックス管理・計測ランナー・通常ジャッジ
-│   ├── heuristic.go          # ヒューリスティック問題登録・採点・相対スコア集計
-│   ├── db.go                 # SQLite スキーマ・スコア/順位クエリ
-│   ├── rating.go             # レーティング計算ロジック
-│   ├── git_sync.go           # GitHub / GitHub Pages 自動プッシュ
+│   ├── main.go               # DI・起動・グレースフルシャットダウン
+│   ├── go.mod / go.sum       # Go モジュール定義・依存チェックサム
 │   ├── languages.json        # 対応言語・コンパイル/実行コマンド定義
-│   └── .env                  # 環境変数設定（Git管理外）
+│   ├── .env                  # 環境変数設定（Git管理外）
+│   └── internal/
+│       ├── config/           # .env / languages.json 読み込み・設定パース
+│       ├── discord/          # スラッシュコマンド定義・ロール同期・機能別ハンドラ（user / submit / problem / contest）
+│       ├── exporter/         # frontend/public/ 向け JSON / Markdown 出力（contests / users / languages / announcements）
+│       ├── fsutil/           # 原子的 JSON 書き出し・ZIP 展開・Frontmatter 解析・ファイル/日時ユーティリティ
+│       ├── judge/            # Docker サンドボックス・C 計測ランナー・通常/HC 共通ジャッジ・Scorer 解析
+│       ├── model/            # 全ドメイン型・Web 出力 DTO
+│       ├── rating/           # 色帯定義・IRT 計算コア（純粋関数）・レーティング更新/プロフィール同期
+│       ├── store/            # SQLite 初期化・マイグレーション統合・ドメイン別リポジトリ
+│       └── syncer/           # 汎用スケジューラ・GitHub / GitHub Pages 自動同期
 └── frontend/                 # React + TypeScript + Vite + MUI v7
     ├── .oxlintrc.json        # Oxlint 設定・レイヤー依存境界ルール
     ├── vitest.config.ts      # Vitest 単体テスト設定
@@ -62,6 +66,25 @@ Discord のスラッシュコマンドから問題の登録・提出・ジャッ
         ├── utils/            # 共通 fetch（HTML誤取得ガード付き）・日時/数値フォーマット
         └── App.tsx           # HashRouter・ThemeProvider・ErrorBoundary・遅延読み込み
 ```
+
+---
+
+## バックエンド設計方針
+
+`cd backend && go run .` の起動互換性を維持しつつ、標準 Go レイアウト（`internal/`）に基づいたレイヤー分割構成を採用しています。
+
+- **依存性注入（DI）とグローバル状態の排除**
+  - DB 接続・設定・ジャッジキュー・スケジューラ等のグローバル変数を廃止し、`main.go` で各コンポーネントを生成・注入する単方向依存に整理しています。
+- **SQLite スキーマ・マイグレーションの統合とリポジトリ分割（`internal/store`）**
+  - 通常・レーティング・ヒューリスティックの全テーブル初期化とカラム追加マイグレーションを `store.Open` へ一本化し、クエリをドメイン別リポジトリ（`user`, `problem`, `contest`, `standing`, `rating`）へ分割しています。
+- **ジャッジ共通基盤とグレースフルシャットダウン（`internal/judge`, `internal/syncer`）**
+  - アルゴリズム形式とヒューリスティック形式で共通する `/tmp` 作業領域の分離・Docker 内コンパイル・`discoder-runner` による実行およびタイムアウト監視を `internal/judge/exec.go` へ統合しています。
+  - 終了シグナル（`SIGINT` / `SIGTERM`）受信時に、スケジューラ・Git 自動同期・ジャッジワーカー・Discord セッション・DB 接続・ログファイルを順序立てて安全に停止します。
+- **機能別ハンドラ分割と権限・応答の共通化（`internal/discord`）**
+  - スラッシュコマンド処理を `user` / `submit` / `problem` / `contest` の 4 ファイルへ分割し、`Admin` / `Staff` 権限チェックと Ephemeral 応答ヘルパーを共通化しています。
+  - DM チャンネル作成は実際に DM 通知を行う `/submit`・`/test_problem` 時のみに遅延し、DM 受信設定に関わらず他コマンドが動作するようにしています。
+- **純粋ロジック分離と単体テスト（`go test ./...`）**
+  - IRT レーティング計算（`internal/rating`）、Scorer 出力解析・実行時間フォーマット（`internal/judge`）、お知らせ構文解析・ランキング差分比較（`internal/exporter`）、設定間隔パーサー（`internal/config`）を純粋関数として分離し、Docker や Discord に依存せずテスト可能にしています。
 
 ---
 
@@ -138,11 +161,22 @@ AUTO_DEPLOY_GH_PAGES=true
 - `AUTO_GIT_PUSH=false` の間は `frontend/public/` へのファイル出力のみ行われ、Git 操作やデプロイは一切実行されません。ローカルでの動作確認時は `false` のまま運用してください。
 - 自動コミット時は安全のため `.env` および `*.db` が自動的にステージング対象から除外されます。
 
-### 3. バックエンドの起動
+### 3. バックエンドの起動・検証
 
 ```bash
 cd backend
 go mod tidy
+
+# 静的解析
+go vet ./...
+
+# 単体テスト実行
+go test -v ./...
+
+# ビルド確認
+go build .
+
+# 起動
 go run .
 ```
 
