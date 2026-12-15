@@ -1,13 +1,9 @@
-package main
+package discord
 
-import (
-	"log"
+import "github.com/bwmarrin/discordgo"
 
-	"github.com/bwmarrin/discordgo"
-)
-
-func registerCommands(dg *discordgo.Session) {
-	commands := []*discordgo.ApplicationCommand{
+func commandDefinitions() []*discordgo.ApplicationCommand {
+	return []*discordgo.ApplicationCommand{
 		// --- 一般参加者向け ---
 		{
 			Name:        "register",
@@ -287,67 +283,5 @@ func registerCommands(dg *discordgo.Session) {
 				},
 			},
 		},
-	}
-
-	if _, err := dg.ApplicationCommandBulkOverwrite(dg.State.User.ID, "", commands); err != nil {
-		log.Panicf("スラッシュコマンドの一括登録に失敗しました: %v", err)
-	}
-	log.Printf("スラッシュコマンド %d 件の同期が完了しました。\n", len(commands))
-}
-
-func interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	if i.Type != discordgo.InteractionApplicationCommand {
-		return
-	}
-
-	data := i.ApplicationCommandData()
-	user := i.User
-	if i.Member != nil {
-		user = i.Member.User
-	}
-
-	dmChannel, err := s.UserChannelCreate(user.ID)
-	if err != nil {
-		log.Println("DMチャンネル作成エラー:", err)
-		return
-	}
-
-	go func(u *discordgo.User) {
-		if _, isReg, err := getUserRole(u.ID); err == nil && isReg {
-			_ = updateUserDiscordProfile(u.ID, u.Username, getDiscordDisplayName(u), u.AvatarURL("256"))
-		}
-	}(user)
-
-	switch data.Name {
-	case "register":
-		handleRegister(s, i, user, data)
-	case "profile":
-		handleProfile(s, i, user)
-	case "join_contest":
-		handleJoinContest(s, i, user, data)
-	case "submit":
-		handleSubmit(s, i, user, dmChannel.ID, data)
-	case "contest_ranking":
-		handleContestRanking(s, i, user, data)
-	case "create_problem":
-		handleCreateProblem(s, i, user, data)
-	case "create_heuristic_problem":
-		handleCreateHeuristicProblem(s, i, user, data)
-	case "list_problems":
-		handleProblems(s, i, user)
-	case "add_problem":
-		handleCopyProblem(s, i, user, data)
-	case "import_md":
-		handleUploadDoc(s, i, user, data)
-	case "publish_contest":
-		handleExportWeb(s, i, user, data)
-	case "recalc_ratings":
-		handleRecalcRatings(s, i, user)
-	case "test_problem":
-		handleTestProblem(s, i, user, dmChannel.ID, data)
-	case "set_role":
-		handleSetRole(s, i, user, data)
-	case "sandbox":
-		handleSandbox(s, i, user, data)
 	}
 }
