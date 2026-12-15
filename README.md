@@ -19,8 +19,8 @@ Discord のスラッシュコマンドから問題の登録・提出・ジャッ
 - **IRT ベースのレーティング算出**
   - 参加人数・参加者のレート帯・問題難易度（ヒューリスティック回は順位ベースの相対パフォーマンス）を用いたレーティング計算と、全終了コンテストからの再計算（`/recalc_ratings`）を備えています。
 - **静的フロントエンド出力 & GitHub Pages 自動同期**
-  - 問題文・順位表・ユーザー成績・お知らせ・対応言語一覧を `frontend/public/` 配下の JSON として書き出します。
-  - `.env` で有効化すると、データ更新を検知して自動で `git push` および `npm run deploy`（GitHub Pages 更新）を行います。
+  - 問題文・順位表・ユーザー成績・お知らせ・対応言語一覧を `frontend/public/` 配下の JSON / Markdown として書き出します。
+  - `.env` で有効化するとデータ更新を検知して自動で `git push` を実行し、GitHub Actions（`.github/workflows/pages.yml`）または `npm run deploy` 経由で GitHub Pages を更新します。
 
 ---
 
@@ -28,6 +28,9 @@ Discord のスラッシュコマンドから問題の登録・提出・ジャッ
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── pages.yml         # GitHub Pages 自動テスト・ビルド・デプロイ
 ├── backend/                  # Go 製 Discord Bot・ジャッジ・集計・Git同期
 │   ├── main.go               # エントリポイント
 │   ├── commands.go           # スラッシュコマンド定義・ルーティング
@@ -39,20 +42,53 @@ Discord のスラッシュコマンドから問題の登録・提出・ジャッ
 │   ├── git_sync.go           # GitHub / GitHub Pages 自動プッシュ
 │   ├── languages.json        # 対応言語・コンパイル/実行コマンド定義
 │   └── .env                  # 環境変数設定（Git管理外）
-└── frontend/                 # React + TypeScript + Vite + MUI
-    └── public/               # バックエンドから出力される公開用データ
-        ├── contests/         # コンテスト一覧・問題文・順位表 JSON
-        ├── users/            # ユーザー一覧・個別戦績 JSON
-        ├── announcements.json
-        └── languages.json
+└── frontend/                 # React + TypeScript + Vite + MUI v7
+    ├── .oxlintrc.json        # Oxlint 設定・レイヤー依存境界ルール
+    ├── vitest.config.ts      # Vitest 単体テスト設定
+    ├── public/               # バックエンドから出力される公開用データ
+    │   ├── contests/         # コンテスト一覧・問題文・順位表 JSON
+    │   ├── users/            # ユーザー一覧・個別戦績 JSON
+    │   ├── announcements.json
+    │   └── languages.json
+    └── src/
+        ├── api/              # 公開 JSON / Markdown 取得クライアント（discoderApi）
+        ├── components/       # 汎用 UI プリミティブ（Panel, ErrorBoundary, SearchField 等）
+        ├── constants/        # SSOT 定数（rating, routes, tokens）
+        ├── features/         # ドメイン別モジュール（announcements, contests, guides, home, users）
+        ├── hooks/            # カスタムフック（useAsyncData, useClipboard）
+        ├── pages/            # ルートに対応する薄いページコンポーネント
+        ├── theme/            # MUI テーマ定義（discoderTheme）
+        ├── types/            # 共通型定義（discoder.ts）
+        ├── utils/            # 共通 fetch（HTML誤取得ガード付き）・日時/数値フォーマット
+        └── App.tsx           # HashRouter・ThemeProvider・ErrorBoundary・遅延読み込み
 ```
+
+---
+
+## フロントエンド設計方針
+
+保守性と拡張性を高めるため、フロントエンドは **Feature ベースアーキテクチャ** を採用しています。
+
+- **単方向レイヤー依存（Oxlint による自動検証）**
+  - `.oxlintrc.json` の `no-restricted-imports` により、`pages → features → components / hooks / api / theme → utils / constants / types` の依存方向を強制しています。
+- **データ取得の抽象化とレースコンディション対策**
+  - 公開データの取得パスと整形処理は `src/api/discoderApi.ts` に集約し、`src/utils/fetch.ts` で 404 HTML フォールバックの誤パースを防いでいます。
+  - `useAsyncData` フックが `AbortController` による自動キャンセルを管理し、画面やコンテスト切替時の古いレスポンス上書きを防止します。
+- **単一情報源（SSOT）と MUI テーマ管理**
+  - レート帯・色・安定係数は `src/constants/rating.ts` のみをマスターとし、レーティング推移グラフ・進捗バー・仕様ドキュメントのすべてがここを参照します。
+  - ルートパスは `src/constants/routes.ts`、配色とダイアログ／コンポーネント既定スタイルは `src/constants/tokens.ts` と `src/theme/theme.ts` に統一しています。
+- **コード分割とエラー耐性**
+  - 全ページコンポーネントとホーム画面のモーダル（KaTeX を含むガイド／お知らせ）を `React.lazy` + `Suspense` で遅延読み込みし、初期バンドルサイズを抑えています。
+  - `ErrorBoundary` をアプリ全体とルート領域の 2 階層に配置し、ルート遷移時に自動リセットされるようにしています。
+- **純粋ロジック分離と単体テスト（Vitest）**
+  - ユーザー順位計算（同率順位・Unrated 下位配置）、コンテスト分類、問題別統計、経過時間フォーマット、レーティングチャートの幾何計算を純粋関数として分離し、Vitest で自動テストしています。
 
 ---
 
 ## 動作要件
 
 - **Go** 1.21 以上
-- **Node.js** 18 以上（フロントエンドのビルド・`gh-pages` デプロイ用）
+- **Node.js** 18 以上（フロントエンドのビルド・テスト・デプロイ用）
 - **Docker**（ジャッジ用 Ubuntu コンテナの起動・実行に使用）
 - **Git**（自動同期機能を使う場合）
 
@@ -112,12 +148,23 @@ go run .
 
 初回起動時に対話プロンプトが表示され、`discoder-sandbox` コンテナの作成、`languages.json` に定義された各言語コンパイラのインストール、および計測ランナー（`/usr/local/bin/discoder-runner`）のビルドが自動で行われます。
 
-### 4. フロントエンドのローカル起動
+### 4. フロントエンドの起動・検証
 
 ```bash
 cd frontend
 npm install
+
+# 開発サーバー起動 (HMR)
 npm run dev
+
+# Lint チェック（Oxlint・依存境界ルール含む）
+npm run lint
+
+# 単体テスト実行 (Vitest)
+npm test
+
+# 型チェック + 本番ビルド (tsc -b && vite build)
+npm run build
 ```
 
 ---
@@ -221,4 +268,4 @@ Score = 123456
 
 ## 言語の追加・変更
 
-対応言語は `backend/languages.json` で管理されています。拡張子をキーとしてパッケージ名・確認コマンド・コンパイルコマンド・実行コマンドを記述すると、起動時のコンテナセットアップと提出時の言語判別に自動反映されます
+対応言語は `backend/languages.json` で管理されています。拡張子をキーとしてパッケージ名・確認コマンド・コンパイルコマンド・実行コマンドを記述すると、起動時のコンテナセットアップと提出時の言語判別に自動反映されます。
