@@ -6,7 +6,6 @@ import {
   CardContent,
   Typography,
   Box,
-  CircularProgress,
   Button,
   Divider,
   Chip,
@@ -21,61 +20,14 @@ import {
   Paper,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
-
-interface ProblemMeta {
-  id: string;
-  title: string;
-  score: number;
-  time_limit: number;
-  memory_limit: number;
-}
-
-interface ContestSummary {
-  id: string;
-  title: string;
-  start_time: string;
-  end_time: string;
-  problems?: ProblemMeta[];
-}
-
-type ContestPhase = 'active' | 'upcoming' | 'ended';
-
-function getPhase(startIso: string, endIso: string, now: number): ContestPhase {
-  const start = new Date(startIso).getTime();
-  const end = new Date(endIso).getTime();
-  if (isNaN(start) || isNaN(end)) return 'upcoming';
-  if (now < start) return 'upcoming';
-  if (now <= end) return 'active';
-  return 'ended';
-}
-
-function formatDateTime(iso: string): string {
-  if (!iso) return '未設定';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ja-JP', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatDuration(startIso: string, endIso: string): string {
-  const start = new Date(startIso).getTime();
-  const end = new Date(endIso).getTime();
-  if (isNaN(start) || isNaN(end) || end <= start) return '-';
-
-  const totalMinutes = Math.round((end - start) / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours === 0) return `${minutes}分`;
-  if (minutes === 0) return `${hours}時間`;
-  return `${hours}時間${minutes}分`;
-}
+import LoadingSpinner from '../components/LoadingSpinner';
+import type { ContestPhase, ContestSummary } from '../types/discoder';
+import { fetchPublicJsonOrDefault } from '../utils/fetch';
+import {
+  formatDateTimeJpWithWeekday,
+  formatDurationJp,
+  getContestPhase,
+} from '../utils/format';
 
 interface ContestTableSectionProps {
   title: string;
@@ -129,7 +81,7 @@ function ContestTableSection({
                       <Chip label={chipLabel} color={chipColor} size="small" />
                     </TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                      {formatDateTime(contest.start_time)}
+                      {formatDateTimeJpWithWeekday(contest.start_time)}
                     </TableCell>
                     <TableCell>
                       <Typography
@@ -141,12 +93,17 @@ function ContestTableSection({
                       >
                         {contest.title}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontFamily: 'monospace' }}>
-                        {" ID:"}{contest.id}
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: 'block', fontFamily: 'monospace' }}
+                      >
+                        {' ID:'}
+                        {contest.id}
                       </Typography>
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                      {formatDuration(contest.start_time, contest.end_time)}
+                      {formatDurationJp(contest.start_time, contest.end_time)}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {contest.problems ? `${contest.problems.length} 問` : '-'}
@@ -173,73 +130,60 @@ function ContestTableSection({
   );
 }
 
+function groupAndSortContests(
+  contests: ContestSummary[],
+  query: string
+): Record<ContestPhase, ContestSummary[]> {
+  const now = Date.now();
+  const keyword = query.trim().toLowerCase();
+
+  const filtered = keyword
+    ? contests.filter(
+        (c) => c.title.toLowerCase().includes(keyword) || c.id.toLowerCase().includes(keyword)
+      )
+    : contests;
+
+  const groups: Record<ContestPhase, ContestSummary[]> = {
+    active: [],
+    upcoming: [],
+    ended: [],
+  };
+
+  for (const c of filtered) {
+    groups[getContestPhase(c.start_time, c.end_time, now)].push(c);
+  }
+
+  // 開催中・予定は開始時刻の昇順（近い順）、終了済みは降順（新しい順）
+  const byStartAsc = (a: ContestSummary, b: ContestSummary) =>
+    new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
+  const byStartDesc = (a: ContestSummary, b: ContestSummary) =>
+    new Date(b.start_time).getTime() - new Date(a.start_time).getTime();
+
+  groups.active.sort(byStartAsc);
+  groups.upcoming.sort(byStartAsc);
+  groups.ended.sort(byStartDesc);
+
+  return groups;
+}
+
 export default function ContestList() {
   const [contests, setContests] = useState<ContestSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    const baseUrl = import.meta.env.BASE_URL;
-    fetch(`${baseUrl}contests/index.json`)
-      .then((res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || contentType.includes('text/html')) {
-          throw new Error('index.json not found');
-        }
-        return res.json();
-      })
-      .then((data: ContestSummary[]) => {
-        setContests(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        setContests([]);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
+    fetchPublicJsonOrDefault<ContestSummary[]>('contests/index.json', [])
+      .then((data) => setContests(Array.isArray(data) ? data : []))
+      .finally(() => setLoading(false));
   }, []);
 
-  const { active, upcoming, ended } = useMemo(() => {
-    const now = Date.now();
-    const keyword = query.trim().toLowerCase();
-
-    const filtered = keyword
-      ? contests.filter(
-          (c) =>
-            c.title.toLowerCase().includes(keyword) ||
-            c.id.toLowerCase().includes(keyword)
-        )
-      : contests;
-
-    const groups: Record<ContestPhase, ContestSummary[]> = {
-      active: [],
-      upcoming: [],
-      ended: [],
-    };
-
-    for (const c of filtered) {
-      groups[getPhase(c.start_time, c.end_time, now)].push(c);
-    }
-
-    // 開催中・予定は開始時刻の昇順（近い順）、終了済みは降順（新しい順）
-    const byStartAsc = (a: ContestSummary, b: ContestSummary) =>
-      new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
-    const byStartDesc = (a: ContestSummary, b: ContestSummary) =>
-      new Date(b.start_time).getTime() - new Date(a.start_time).getTime();
-
-    groups.active.sort(byStartAsc);
-    groups.upcoming.sort(byStartAsc);
-    groups.ended.sort(byStartDesc);
-
-    return groups;
-  }, [contests, query]);
+  const { active, upcoming, ended } = useMemo(
+    () => groupAndSortContests(contests, query),
+    [contests, query]
+  );
 
   if (loading) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}>
-        <CircularProgress />
-      </Box>
-    );
+    return <LoadingSpinner mt={10} />;
   }
 
   return (

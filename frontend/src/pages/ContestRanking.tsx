@@ -5,7 +5,6 @@ import {
   Paper,
   Typography,
   Box,
-  CircularProgress,
   Button,
   TextField,
   InputAdornment,
@@ -25,105 +24,52 @@ import {
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import LoadingSpinner from '../components/LoadingSpinner';
+import type {
+  ContestMeta,
+  ContestPhase,
+  ContestRankingData,
+  ProblemMeta,
+  RankingEntry,
+  RankingMode,
+  SolvedProblem,
+} from '../types/discoder';
+import { fetchPublicJson, fetchPublicJsonOrDefault } from '../utils/fetch';
+import {
+  formatDateTimeYmdHms,
+  formatNumber,
+  formatTimeOnlyJp,
+  getContestPhase,
+} from '../utils/format';
 
-interface ProblemMeta {
-  id: string;
-  title: string;
-  score: number;
-  time_limit: number;
-  memory_limit: number;
+interface ProblemStat {
+  count: number;
+  maxScore: number;
+  sumScore: number;
+  totalSubs: number;
 }
 
-interface ContestMeta {
-  id: string;
-  title: string;
-  contest_type?: 'algorithm' | 'heuristic' | string;
-  start_time: string;
-  end_time: string;
-  problems?: ProblemMeta[];
-}
+const PHASE_BADGE_CONFIG: Record<ContestPhase, { label: string; color: string; borderColor: string }> = {
+  active: { label: '開催中', color: '#cf222e', borderColor: '#cf222e' },
+  upcoming: { label: '開催予定', color: '#0969da', borderColor: '#0969da' },
+  ended: { label: '終了', color: '#57606a', borderColor: '#d0d7de' },
+};
 
-interface SolvedProblem {
-  score: number;
-  raw_score?: number;
-  submission_count?: number;
-  case_scores?: Record<string, number>;
-  ac_time: string;
-  is_upsolve?: boolean;
-}
-
-interface RankingEntry {
-  rank: number;
-  username: string;
-  score: number;
-  last_ac: string | null;
-  joined_after_end?: boolean;
-  solved?: Record<string, SolvedProblem>;
-}
-
-interface ContestRankingData {
-  contest_id: string;
-  contest_type?: 'algorithm' | 'heuristic' | string;
-  score_mode?: string;
-  updated_at: string;
-  rankings: RankingEntry[];
-  upsolve_rankings?: RankingEntry[];
-}
-
-type RankingMode = 'official' | 'upsolve';
-
-function getContestPhase(startIso?: string, endIso?: string): 'upcoming' | 'active' | 'ended' {
-  if (!startIso || !endIso) return 'upcoming';
-  const now = Date.now();
-  const start = new Date(startIso).getTime();
-  const end = new Date(endIso).getTime();
-  if (isNaN(start) || isNaN(end)) return 'upcoming';
-  if (now < start) return 'upcoming';
-  if (now <= end) return 'active';
-  return 'ended';
-}
+const SCORE_MODE_LABELS: Record<string, string> = {
+  relative_min: '相対スコア（最小化）',
+  relative_max: '相対スコア（最大化）',
+  absolute_max: '絶対スコア（合算）',
+};
 
 function getScoreModeLabel(mode?: string): string {
-  switch (mode) {
-    case 'relative_min':
-      return '相対スコア（最小化）';
-    case 'relative_max':
-      return '相対スコア（最大化）';
-    case 'absolute_max':
-      return '絶対スコア（合算）';
-    default:
-      return 'スコア最適化';
-  }
+  return (mode && SCORE_MODE_LABELS[mode]) || 'スコア最適化';
 }
 
-function formatNumber(n: number): string {
-  return Math.round(n).toLocaleString('en-US');
-}
-
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const ss = String(d.getSeconds()).padStart(2, '0');
-  return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
-}
-
-function formatTimeOnly(iso: string | null | undefined): string {
-  if (!iso) return '--:--:--';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString('ja-JP', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-}
-
-function formatElapsed(startIso: string | undefined, acIso: string | null | undefined, isUpsolve?: boolean): string {
+function formatElapsed(
+  startIso: string | undefined,
+  acIso: string | null | undefined,
+  isUpsolve?: boolean
+): string {
   if (!acIso) return '-';
   if (isUpsolve) {
     const d = new Date(acIso);
@@ -134,7 +80,7 @@ function formatElapsed(startIso: string | undefined, acIso: string | null | unde
   const start = new Date(startIso).getTime();
   const ac = new Date(acIso).getTime();
   if (isNaN(start) || isNaN(ac)) return '-';
-  if (ac < start) return formatTimeOnly(acIso);
+  if (ac < start) return formatTimeOnlyJp(acIso);
 
   const totalSec = Math.floor((ac - start) / 1000);
   const hours = Math.floor(totalSec / 3600);
@@ -145,8 +91,35 @@ function formatElapsed(startIso: string | undefined, acIso: string | null | unde
   return `${pad(minutes)}:${pad(seconds)}`;
 }
 
+function computeProblemStats(
+  problems: ProblemMeta[],
+  entries: RankingEntry[]
+): Record<string, ProblemStat> {
+  const stats: Record<string, ProblemStat> = {};
+  for (const p of problems) {
+    stats[p.id] = { count: 0, maxScore: 0, sumScore: 0, totalSubs: 0 };
+  }
+  for (const entry of entries) {
+    if (!entry.solved) continue;
+    for (const [probId, sol] of Object.entries(entry.solved)) {
+      if (!stats[probId]) {
+        stats[probId] = { count: 0, maxScore: 0, sumScore: 0, totalSubs: 0 };
+      }
+      stats[probId].count += 1;
+      stats[probId].sumScore += sol.score;
+      if (sol.score > stats[probId].maxScore) {
+        stats[probId].maxScore = sol.score;
+      }
+      stats[probId].totalSubs += sol.submission_count || 1;
+    }
+  }
+  return stats;
+}
+
 function renderHeuristicTooltip(probId: string, ac: SolvedProblem, scoreMode?: string) {
-  const caseEntries = ac.case_scores ? Object.entries(ac.case_scores).sort(([a], [b]) => a.localeCompare(b)) : [];
+  const caseEntries = ac.case_scores
+    ? Object.entries(ac.case_scores).sort(([a], [b]) => a.localeCompare(b))
+    : [];
   return (
     <Box sx={{ fontSize: '0.75rem', lineHeight: 1.55 }}>
       <Box sx={{ fontWeight: 700, mb: 0.25 }}>
@@ -159,9 +132,16 @@ function renderHeuristicTooltip(probId: string, ac: SolvedProblem, scoreMode?: s
       {ac.submission_count !== undefined && ac.submission_count > 0 && (
         <div>有効提出回数: {ac.submission_count} 回</div>
       )}
-      <div>提出時刻: {formatDateTime(ac.ac_time)}</div>
+      <div>提出時刻: {formatDateTimeYmdHms(ac.ac_time)}</div>
       {caseEntries.length > 0 && (
-        <Box sx={{ mt: 0.5, pt: 0.5, borderTop: '1px solid rgba(255,255,255,0.2)', fontFamily: 'monospace' }}>
+        <Box
+          sx={{
+            mt: 0.5,
+            pt: 0.5,
+            borderTop: '1px solid rgba(255,255,255,0.2)',
+            fontFamily: 'monospace',
+          }}
+        >
           {caseEntries.map(([cName, val]) => (
             <div key={cName}>
               {cName}: {formatNumber(val)}
@@ -195,22 +175,15 @@ export default function ContestRanking() {
   }, [contestId]);
 
   useEffect(() => {
-    const baseUrl = import.meta.env.BASE_URL;
-    fetch(`${baseUrl}contests/index.json?t=${Date.now()}`)
-      .then((res) => {
-        const ct = res.headers.get('content-type') || '';
-        if (!res.ok || ct.includes('text/html')) throw new Error('index.json not found');
-        return res.json();
-      })
-      .then((list: ContestMeta[]) => {
-        const safeList = Array.isArray(list) ? list : [];
+    fetchPublicJsonOrDefault<ContestMeta[]>('contests/index.json', [], { cacheBust: true })
+      .then((list) => {
+        const safeList = Array.isArray(list) ? [...list] : [];
         safeList.sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
         setContests(safeList);
         if (!contestId && safeList.length > 0) {
           setSelectedId(safeList[0].id);
         }
       })
-      .catch(() => setContests([]))
       .finally(() => setLoadingContests(false));
   }, [contestId]);
 
@@ -218,32 +191,27 @@ export default function ContestRanking() {
     if (!targetId) return;
     setLoadingRanking(true);
     setErrorMsg(null);
-    const baseUrl = import.meta.env.BASE_URL;
-    const cacheBust = `?t=${Date.now()}`;
 
-    const fetchRanking = fetch(`${baseUrl}contests/${targetId}/ranking.json${cacheBust}`).then((res) => {
-      const ct = res.headers.get('content-type') || '';
-      if (!res.ok || ct.includes('text/html')) {
-        throw new Error('ランキングファイル (ranking.json) が見つかりません。');
+    const rankingPromise = fetchPublicJson<ContestRankingData>(
+      `contests/${targetId}/ranking.json`,
+      {
+        cacheBust: true,
+        notFoundMessage: 'ランキングファイル (ranking.json) が見つかりません。',
       }
-      return res.json() as Promise<ContestRankingData>;
-    });
-
-    const fetchMeta = fetch(`${baseUrl}contests/${targetId}/meta.json${cacheBust}`)
-      .then((res) => {
-        const ct = res.headers.get('content-type') || '';
-        if (!res.ok || ct.includes('text/html')) return null;
-        return res.json() as Promise<ContestMeta>;
-      })
-      .catch(() => null);
+    );
+    const metaPromise = fetchPublicJsonOrDefault<ContestMeta | null>(
+      `contests/${targetId}/meta.json`,
+      null,
+      { cacheBust: true }
+    );
 
     try {
-      const [ranking, metaRes] = await Promise.all([fetchRanking, fetchMeta]);
+      const [ranking, metaRes] = await Promise.all([rankingPromise, metaPromise]);
       setRankingData(ranking);
       setMeta(metaRes);
     } catch (err) {
       setRankingData(null);
-      setMeta(await fetchMeta);
+      setMeta(await metaPromise);
       setErrorMsg(err instanceof Error ? err.message : 'ランキングデータの読み込みに失敗しました。');
     } finally {
       setLoadingRanking(false);
@@ -257,6 +225,7 @@ export default function ContestRanking() {
   }, [selectedId, fetchContestRanking]);
 
   const phase = getContestPhase(meta?.start_time, meta?.end_time);
+  const phaseBadge = PHASE_BADGE_CONFIG[phase];
   const isHeuristic =
     rankingData?.contest_type === 'heuristic' || meta?.contest_type === 'heuristic';
   const scoreMode = rankingData?.score_mode;
@@ -275,27 +244,10 @@ export default function ContestRanking() {
     return rankingData.rankings ?? [];
   }, [rankingData, mode]);
 
-  const problemStats = useMemo(() => {
-    const stats: Record<string, { count: number; maxScore: number; sumScore: number; totalSubs: number }> = {};
-    for (const p of problems) {
-      stats[p.id] = { count: 0, maxScore: 0, sumScore: 0, totalSubs: 0 };
-    }
-    for (const entry of activeList) {
-      if (!entry.solved) continue;
-      for (const [probId, sol] of Object.entries(entry.solved)) {
-        if (!stats[probId]) {
-          stats[probId] = { count: 0, maxScore: 0, sumScore: 0, totalSubs: 0 };
-        }
-        stats[probId].count += 1;
-        stats[probId].sumScore += sol.score;
-        if (sol.score > stats[probId].maxScore) {
-          stats[probId].maxScore = sol.score;
-        }
-        stats[probId].totalSubs += sol.submission_count || 1;
-      }
-    }
-    return stats;
-  }, [problems, activeList]);
+  const problemStats = useMemo(
+    () => computeProblemStats(problems, activeList),
+    [problems, activeList]
+  );
 
   const filteredRankings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -309,11 +261,7 @@ export default function ContestRanking() {
   };
 
   if (loadingContests && !selectedId) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}>
-        <CircularProgress size={26} />
-      </Box>
-    );
+    return <LoadingSpinner size={26} mt={10} />;
   }
 
   if (!selectedId && contests.length === 0) {
@@ -400,14 +348,14 @@ export default function ContestRanking() {
                   py: 0.15,
                   borderRadius: 0.75,
                   border: '1px solid',
-                  borderColor: phase === 'active' ? '#cf222e' : phase === 'upcoming' ? '#0969da' : '#d0d7de',
-                  color: phase === 'active' ? '#cf222e' : phase === 'upcoming' ? '#0969da' : '#57606a',
+                  borderColor: phaseBadge.borderColor,
+                  color: phaseBadge.color,
                   bgcolor: '#ffffff',
                   fontSize: '0.72rem',
                   fontWeight: 600,
                 }}
               >
-                {phase === 'active' ? '開催中' : phase === 'upcoming' ? '開催予定' : '終了'}
+                {phaseBadge.label}
               </Box>
               {isHeuristic && (
                 <Box
@@ -429,7 +377,7 @@ export default function ContestRanking() {
             </Box>
             <Typography variant="caption" sx={{ color: '#57606a', fontFamily: 'monospace' }}>
               ID: {selectedId}
-              {rankingData?.updated_at && ` / 更新: ${formatDateTime(rankingData.updated_at)}`}
+              {rankingData?.updated_at && ` / 更新: ${formatDateTimeYmdHms(rankingData.updated_at)}`}
             </Typography>
           </Box>
 
@@ -501,9 +449,7 @@ export default function ContestRanking() {
         {/* 順位表テーブル本体 */}
         <Box sx={{ p: 2 }}>
           {loadingRanking ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-              <CircularProgress size={26} />
-            </Box>
+            <LoadingSpinner size={26} py={6} />
           ) : errorMsg ? (
             <Alert severity="warning">
               {errorMsg} Discord で `/publish_contest contest:{selectedId}` を実行するか、次回の自動更新をお待ちください。
@@ -608,7 +554,7 @@ export default function ContestRanking() {
 
                       <TableCell align="center" sx={{ borderRight: '2px solid #d0d7de', py: 1.1 }}>
                         <Tooltip
-                          title={entry.last_ac ? `最終採用提出: ${formatDateTime(entry.last_ac)}` : '有効提出なし'}
+                          title={entry.last_ac ? `最終採用提出: ${formatDateTimeYmdHms(entry.last_ac)}` : '有効提出なし'}
                           arrow
                         >
                           <Box>
@@ -634,7 +580,7 @@ export default function ContestRanking() {
                                 title={
                                   isHeuristic
                                     ? renderHeuristicTooltip(prob.id, ac, scoreMode)
-                                    : `${ac.is_upsolve ? '[終了後AC] ' : '[時間内AC] '}${formatDateTime(ac.ac_time)}`
+                                    : `${ac.is_upsolve ? '[終了後AC] ' : '[時間内AC] '}${formatDateTimeYmdHms(ac.ac_time)}`
                                 }
                                 arrow
                               >
@@ -653,14 +599,26 @@ export default function ContestRanking() {
                                   {isHeuristic && ac.raw_score !== undefined && scoreMode !== 'absolute_max' && (
                                     <Typography
                                       variant="caption"
-                                      sx={{ display: 'block', color: '#24292f', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}
+                                      sx={{
+                                        display: 'block',
+                                        color: '#24292f',
+                                        fontFamily: 'monospace',
+                                        fontSize: '0.72rem',
+                                        lineHeight: 1.25,
+                                      }}
                                     >
                                       score: {formatNumber(ac.raw_score)}
                                     </Typography>
                                   )}
                                   <Typography
                                     variant="caption"
-                                    sx={{ display: 'block', color: '#57606a', fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}
+                                    sx={{
+                                      display: 'block',
+                                      color: '#57606a',
+                                      fontFamily: 'monospace',
+                                      fontSize: '0.72rem',
+                                      lineHeight: 1.25,
+                                    }}
                                   >
                                     {ac.is_upsolve
                                       ? `終了後 (${formatElapsed(meta?.start_time, ac.ac_time, true)})`

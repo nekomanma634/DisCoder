@@ -6,7 +6,6 @@ import {
   CardContent,
   Typography,
   Box,
-  CircularProgress,
   Button,
   Divider,
   Chip,
@@ -31,54 +30,90 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
+import LoadingSpinner from '../components/LoadingSpinner';
+import type { UserSummary, UsersIndexData } from '../types/discoder';
+import { fetchPublicJson } from '../utils/fetch';
+import { formatDateTimeJp } from '../utils/format';
 
-export interface UserSummary {
-  discord_id: string;
-  username: string;
-  display_name: string;
-  avatar_url: string;
-  role: string;
-  rating: number;
-  max_rating: number;
-  color: string;
-  color_hex: string;
-  rated_matches: number;
-  total_ac: number;
-  registered_at: string;
-}
-
-interface UsersIndexData {
-  updated_at: string;
-  users: UserSummary[];
-}
+export type { UserSummary };
 
 type SortKey = 'rating' | 'max_rating' | 'total_ac' | 'rated_matches';
 
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ja-JP', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-}
+const RANK_BADGES: Record<number, string> = {
+  1: '🥇 1',
+  2: '🥈 2',
+  3: '🥉 3',
+};
+
+const RANK_ROW_BG: Record<number, string> = {
+  1: 'rgba(255, 215, 0, 0.10)',
+  2: 'rgba(192, 192, 192, 0.12)',
+  3: 'rgba(205, 127, 50, 0.08)',
+};
+
+const ROLE_CHIP_CONFIG: Record<string, { label: string; color: 'error' | 'warning' }> = {
+  admin: { label: 'Admin', color: 'error' },
+  staff: { label: 'Staff', color: 'warning' },
+};
 
 function getRankBadge(rank: number): string {
-  if (rank === 1) return '🥇 1';
-  if (rank === 2) return '🥈 2';
-  if (rank === 3) return '🥉 3';
-  return String(rank);
+  return RANK_BADGES[rank] ?? String(rank);
 }
 
 function getRowBgColor(rank: number): string | undefined {
-  if (rank === 1) return 'rgba(255, 215, 0, 0.10)';
-  if (rank === 2) return 'rgba(192, 192, 192, 0.12)';
-  if (rank === 3) return 'rgba(205, 127, 50, 0.08)';
-  return undefined;
+  return RANK_ROW_BG[rank];
+}
+
+function buildRankedUsers(
+  rawUsers: UserSummary[],
+  sortKey: SortKey,
+  showUnrated: boolean,
+  searchQuery: string
+): { user: UserSummary; rank: number }[] {
+  const users = [...rawUsers];
+  const isRatingSort = sortKey === 'rating' || sortKey === 'max_rating';
+
+  users.sort((a, b) => {
+    // Unrated を下位に配置（現在レート・最高レート順のとき）
+    if (isRatingSort) {
+      const aRated = a.rated_matches > 0 ? 1 : 0;
+      const bRated = b.rated_matches > 0 ? 1 : 0;
+      if (aRated !== bRated) return bRated - aRated;
+    }
+
+    const diff = b[sortKey] - a[sortKey];
+    if (diff !== 0) return diff;
+    if (b.rating !== a.rating) return b.rating - a.rating;
+    if (b.total_ac !== a.total_ac) return b.total_ac - a.total_ac;
+    return a.display_name.localeCompare(b.display_name);
+  });
+
+  // 同スコアは同順位として番号付け
+  const withRank: { user: UserSummary; rank: number }[] = [];
+  for (let idx = 0; idx < users.length; idx++) {
+    const u = users[idx];
+    let rank = idx + 1;
+    if (idx > 0) {
+      const prev = users[idx - 1];
+      const sameValue = prev[sortKey] === u[sortKey];
+      const sameRated = !isRatingSort || (prev.rated_matches > 0) === (u.rated_matches > 0);
+      if (sameValue && sameRated) {
+        rank = withRank[idx - 1].rank;
+      }
+    }
+    withRank.push({ user: u, rank });
+  }
+
+  const q = searchQuery.trim().toLowerCase();
+  return withRank.filter(({ user }) => {
+    if (!showUnrated && user.rated_matches === 0) return false;
+    if (!q) return true;
+    return (
+      user.display_name.toLowerCase().includes(q) ||
+      user.username.toLowerCase().includes(q) ||
+      user.discord_id.includes(q)
+    );
+  });
 }
 
 export default function UserRanking() {
@@ -93,15 +128,12 @@ export default function UserRanking() {
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
-    const baseUrl = import.meta.env.BASE_URL;
 
     try {
-      const res = await fetch(`${baseUrl}users/index.json?t=${Date.now()}`);
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || contentType.includes('text/html')) {
-        throw new Error('ユーザーランキングデータ (users/index.json) が見つかりません。');
-      }
-      const json = (await res.json()) as UsersIndexData;
+      const json = await fetchPublicJson<UsersIndexData>('users/index.json', {
+        cacheBust: true,
+        notFoundMessage: 'ユーザーランキングデータ (users/index.json) が見つかりません。',
+      });
       setData(json);
     } catch (err) {
       setData(null);
@@ -117,58 +149,10 @@ export default function UserRanking() {
     fetchUsers();
   }, [fetchUsers]);
 
-  // 全体順位を付与した上でソート＆絞り込み
-  const rankedUsers = useMemo(() => {
-    const users = data?.users ? [...data.users] : [];
-
-    users.sort((a, b) => {
-      // Unrated を下位に配置（現在レート・最高レート順のとき）
-      if (sortKey === 'rating' || sortKey === 'max_rating') {
-        const aRated = a.rated_matches > 0 ? 1 : 0;
-        const bRated = b.rated_matches > 0 ? 1 : 0;
-        if (aRated !== bRated) return bRated - aRated;
-      }
-
-      const diff = b[sortKey] - a[sortKey];
-      if (diff !== 0) return diff;
-      if (b.rating !== a.rating) return b.rating - a.rating;
-      if (b.total_ac !== a.total_ac) return b.total_ac - a.total_ac;
-      return a.display_name.localeCompare(b.display_name);
-    });
-
-    // 同スコアは同順位として番号付け
-    const withRank = users.map((u, idx) => {
-      let rank = idx + 1;
-      if (idx > 0) {
-        const prev = users[idx - 1];
-        const sameValue = prev[sortKey] === u[sortKey];
-        const sameRated =
-          (sortKey !== 'rating' && sortKey !== 'max_rating') ||
-          (prev.rated_matches > 0) === (u.rated_matches > 0);
-        if (sameValue && sameRated) {
-          rank = -1; // 後段で前の順位を引き継ぐ
-        }
-      }
-      return { user: u, rank };
-    });
-
-    for (let i = 1; i < withRank.length; i++) {
-      if (withRank[i].rank === -1) {
-        withRank[i].rank = withRank[i - 1].rank;
-      }
-    }
-
-    const q = searchQuery.trim().toLowerCase();
-    return withRank.filter(({ user }) => {
-      if (!showUnrated && user.rated_matches === 0) return false;
-      if (!q) return true;
-      return (
-        user.display_name.toLowerCase().includes(q) ||
-        user.username.toLowerCase().includes(q) ||
-        user.discord_id.includes(q)
-      );
-    });
-  }, [data, sortKey, showUnrated, searchQuery]);
+  const rankedUsers = useMemo(
+    () => buildRankedUsers(data?.users ?? [], sortKey, showUnrated, searchQuery),
+    [data, sortKey, showUnrated, searchQuery]
+  );
 
   const totalUsers = data?.users.length ?? 0;
   const ratedUsersCount = useMemo(
@@ -199,7 +183,7 @@ export default function UserRanking() {
               </Box>
               <Typography variant="body2" color="text.secondary">
                 登録ユーザー: {totalUsers} 名（Rated: {ratedUsersCount} 名）
-                {data?.updated_at && ` ／ 最終更新: ${formatDateTime(data.updated_at)}`}
+                {data?.updated_at && ` ／ 最終更新: ${formatDateTimeJp(data.updated_at)}`}
               </Typography>
             </Box>
 
@@ -264,9 +248,7 @@ export default function UserRanking() {
       <Card elevation={2}>
         <CardContent sx={{ p: 3 }}>
           {loading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-              <CircularProgress />
-            </Box>
+            <LoadingSpinner py={6} />
           ) : errorMsg ? (
             <Alert severity="warning">
               {errorMsg} Discord で `/recalc_ratings` を実行してユーザーデータを出力してください。
@@ -306,7 +288,10 @@ export default function UserRanking() {
                   <TableBody>
                     {rankedUsers.map(({ user, rank }) => {
                       const isRated = user.rated_matches > 0;
-                      const displayRank = isRated || sortKey === 'total_ac' || sortKey === 'rated_matches';
+                      const displayRank =
+                        isRated || sortKey === 'total_ac' || sortKey === 'rated_matches';
+                      const roleChip = ROLE_CHIP_CONFIG[user.role];
+
                       return (
                         <TableRow
                           key={user.discord_id}
@@ -346,24 +331,18 @@ export default function UserRanking() {
                                   <Typography
                                     className="user-display-name"
                                     variant="subtitle2"
-                                    sx={{ color: isRated ? user.color_hex : 'text.primary', fontWeight: 'bold' }}
+                                    sx={{
+                                      color: isRated ? user.color_hex : 'text.primary',
+                                      fontWeight: 'bold',
+                                    }}
                                   >
                                     {user.display_name}
                                   </Typography>
-                                  {user.role === 'admin' && (
+                                  {roleChip && (
                                     <Chip
-                                      label="Admin"
+                                      label={roleChip.label}
                                       size="small"
-                                      color="error"
-                                      variant="outlined"
-                                      sx={{ height: 18, fontSize: '0.68rem' }}
-                                    />
-                                  )}
-                                  {user.role === 'staff' && (
-                                    <Chip
-                                      label="Staff"
-                                      size="small"
-                                      color="warning"
+                                      color={roleChip.color}
                                       variant="outlined"
                                       sx={{ height: 18, fontSize: '0.68rem' }}
                                     />
@@ -381,7 +360,11 @@ export default function UserRanking() {
                               <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                                 <Typography
                                   variant="body1"
-                                  sx={{ color: user.color_hex, fontFamily: 'monospace', fontWeight: 'bold' }}
+                                  sx={{
+                                    color: user.color_hex,
+                                    fontFamily: 'monospace',
+                                    fontWeight: 'bold',
+                                  }}
                                 >
                                   {user.rating}
                                 </Typography>
@@ -402,7 +385,10 @@ export default function UserRanking() {
                             )}
                           </TableCell>
 
-                          <TableCell align="right" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
+                          <TableCell
+                            align="right"
+                            sx={{ fontFamily: 'monospace', color: 'text.secondary' }}
+                          >
                             {isRated ? user.max_rating : '-'}
                           </TableCell>
 
@@ -410,7 +396,10 @@ export default function UserRanking() {
                             {user.rated_matches}
                           </TableCell>
 
-                          <TableCell align="right" sx={{ fontFamily: 'monospace', fontWeight: 'bold' }}>
+                          <TableCell
+                            align="right"
+                            sx={{ fontFamily: 'monospace', fontWeight: 'bold' }}
+                          >
                             {user.total_ac}
                           </TableCell>
                         </TableRow>
