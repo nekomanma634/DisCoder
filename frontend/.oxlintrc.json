@@ -1,8 +1,89 @@
+// {
+//   "$schema": "./node_modules/oxlint/configuration_schema.json",
+//   "plugins": ["react", "typescript", "oxc"],
+//   "rules": {
+//     "react/rules-of-hooks": "error",
+//     "react/only-export-components": ["warn", { "allowConstantExport": true }]
+//   }
+// }
+
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  "overrides": [
+    {
+      "files": [
+        "src/types/**/*.{ts,tsx}",
+        "src/constants/**/*.{ts,tsx}",
+        "src/utils/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/pages",
+                  "**/pages/**",
+                  "**/features",
+                  "**/features/**",
+                  "**/components",
+                  "**/components/**",
+                  "**/hooks",
+                  "**/hooks/**",
+                  "**/api",
+                  "**/api/**",
+                  "**/theme",
+                  "**/theme/**"
+                ],
+                "message": "基盤層 (types/constants/utils) から上位層への依存は禁止されています。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/api/**/*.{ts,tsx}",
+        "src/hooks/**/*.{ts,tsx}",
+        "src/components/**/*.{ts,tsx}",
+        "src/theme/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/pages",
+                  "**/pages/**",
+                  "**/features",
+                  "**/features/**"
+                ],
+                "message": "共通層 (api/hooks/components/theme) から pages / features への依存は禁止されています。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/pages", "**/pages/**"],
+                "message": "features から pages への依存は禁止されています。"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

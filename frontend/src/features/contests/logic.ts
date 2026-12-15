@@ -61,9 +61,9 @@ export function formatElapsed(
 
 export function groupAndSortContests(
   contests: ContestSummary[],
-  query: string
+  query: string,
+  now: number = Date.now()
 ): Record<ContestPhase, ContestSummary[]> {
-  const now = Date.now();
   const keyword = query.trim().toLowerCase();
 
   const filtered = keyword
@@ -97,13 +97,14 @@ export function groupAndSortContests(
 
 export function splitHomeContests(
   contests: ContestSummary[],
-  endedLimit = 6
+  endedLimit = 6,
+  now: number = Date.now()
 ): { activeOrUpcoming: ContestSummary[]; recentEnded: ContestSummary[] } {
   const upcoming: ContestSummary[] = [];
   const ended: ContestSummary[] = [];
 
   for (const c of contests) {
-    if (getContestPhase(c.start_time, c.end_time) === 'ended') {
+    if (getContestPhase(c.start_time, c.end_time, now) === 'ended') {
       ended.push(c);
     } else {
       upcoming.push(c);
