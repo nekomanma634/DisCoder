@@ -151,6 +151,9 @@ Score = 123456
           <li>
             問題文や Scorer を修正した際は <InlineCode>/publish_contest</InlineCode> を再実行すると Web 側へ反映されます。
           </li>
+          <li>
+            作成したコンテストや問題を削除したい場合は、Admin 権限で <InlineCode>/delete_contest</InlineCode> または <InlineCode>/delete_problem</InlineCode>（<InlineCode>contest</InlineCode> 指定でコンテスト内からのみ除外）を実行してください。
+          </li>
         </Box>
       </Box>
     </>

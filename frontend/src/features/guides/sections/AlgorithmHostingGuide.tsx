@@ -120,6 +120,9 @@ export default function AlgorithmHostingGuide() {
           <li>
             レート計算式の変更などで過去の全終了コンテストをやり直す場合のみ <InlineCode>/recalc_ratings</InlineCode> を実行してください（通常開催時は自動確定されるため不要です）。
           </li>
+          <li>
+            作成したコンテストや問題を削除したい場合は、Admin 権限で <InlineCode>/delete_contest</InlineCode> または <InlineCode>/delete_problem</InlineCode>（<InlineCode>contest</InlineCode> 指定でコンテスト内からのみ除外）を実行してください。
+          </li>
         </Box>
       </Box>
     </>
