@@ -354,3 +354,70 @@ func (b *Bot) handleSandbox(s *discordgo.Session, i *discordgo.InteractionCreate
 		})
 	}
 }
+
+func (b *Bot) handleDeleteContest(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, data discordgo.ApplicationCommandInteractionData) {
+	respondEphemeral(s, i, "⏳ コンテストの削除処理を実行しています...")
+
+	if !b.isAdmin(user.ID) {
+		editEphemeral(s, i, "⛔ 権限がありません。このコマンドは Admin 専用です。")
+		return
+	}
+
+	var contestID, confirmID string
+	for _, opt := range data.Options {
+		switch opt.Name {
+		case "contest":
+			contestID = strings.TrimSpace(opt.StringValue())
+		case "confirm":
+			confirmID = strings.TrimSpace(opt.StringValue())
+		}
+	}
+
+	if !isSafeEntityID(contestID) {
+		editEphemeral(s, i, "❌ エラー: 不正なコンテストIDです。")
+		return
+	}
+	if contestID != confirmID {
+		editEphemeral(s, i, fmt.Sprintf("⚠️ 確認用IDが一致しません。削除を実行するには `confirm` に `%s` を正確に入力してください。", contestID))
+		return
+	}
+	if !b.store.IsContestExists(contestID) {
+		editEphemeral(s, i, fmt.Sprintf("❌ エラー: コンテスト `%s` は存在しません。", contestID))
+		return
+	}
+
+	// 1. DB からコンテスト・参加者・AC・提出・レート履歴を削除
+	hadRating, err := b.store.DeleteContest(contestID)
+	if err != nil {
+		log.Printf("[ERROR] [DB] コンテスト削除失敗 (%s): %v\n", contestID, err)
+		editEphemeral(s, i, fmt.Sprintf("❌ エラー: データベースからの削除に失敗しました (%v)", err))
+		return
+	}
+
+	// 2. バックエンド側のコンテストディレクトリを削除
+	if err := os.RemoveAll(filepath.Join("contests", contestID)); err != nil {
+		log.Printf("[WARN] [SYSTEM] contests/%s の削除に失敗: %v\n", contestID, err)
+	}
+
+	// 3. フロントエンド公開ディレクトリを削除し、index.json を再生成
+	if err := b.exporter.RemoveContestFromWeb(contestID); err != nil {
+		log.Printf("[WARN] [EXPORT] Web側コンテスト削除/index.json再生成に失敗 (%s): %v\n", contestID, err)
+	}
+
+	// 4. レート計算済みだった場合は全ユーザーのレーティングを再計算して Web 同期
+	ratingNote := ""
+	if hadRating {
+		if err := b.ratingSvc.RecalculateAllRatings(); err != nil {
+			log.Printf("[ERROR] [RATING] コンテスト削除後のレート再計算に失敗: %v\n", err)
+			ratingNote = "\n⚠️ レート再計算に失敗したため、手動で `/recalc_ratings` を実行してください。"
+		} else if err := b.exporter.ExportUsers(); err != nil {
+			log.Printf("[ERROR] [EXPORT] コンテスト削除後のユーザーJSON出力に失敗: %v\n", err)
+			ratingNote = "\n⚠️ ユーザーJSONの更新に失敗したため、手動で `/recalc_ratings` を実行してください。"
+		} else {
+			ratingNote = "\n🔄 レート計算済みのコンテストだったため、全ユーザーのレーティングと履歴を再計算・同期しました。"
+		}
+	}
+
+	log.Printf("[INFO] [SYSTEM] Admin %s がコンテスト %s を削除しました (hadRating=%v)\n", user.Username, contestID, hadRating)
+	editEphemeral(s, i, fmt.Sprintf("🗑️ **コンテスト `%s` を削除しました。**\nDBレコード・`contests/%s/`・Web公開データ（`index.json`含む）を更新済みです。%s", contestID, contestID, ratingNote))
+}

@@ -245,3 +245,36 @@ func (s *Store) AddScoreIfFirstAC(userID, problemID, contestID string, isUpsolve
 	}
 	return true, score, nil
 }
+
+// DeleteContest はコンテストと紐づく参加者・AC・ヒューリスティック提出・レート履歴をトランザクションで一括削除する。
+// 削除前にレート履歴が存在した（または計算済みだった）場合は hadRating=true を返す。
+func (s *Store) DeleteContest(contestID string) (hadRating bool, err error) {
+	var calcFlag, histCount int
+	_ = s.db.QueryRow("SELECT rating_calculated FROM contests WHERE id = ?", contestID).Scan(&calcFlag)
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM rating_history WHERE contest_id = ?", contestID).Scan(&histCount)
+	hadRating = calcFlag == 1 || histCount > 0
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	queries := []string{
+		"DELETE FROM rating_history WHERE contest_id = ?",
+		"DELETE FROM heuristic_submissions WHERE contest_id = ?",
+		"DELETE FROM ac_records WHERE contest_id = ?",
+		"DELETE FROM contest_participants WHERE contest_id = ?",
+		"DELETE FROM contests WHERE id = ?",
+	}
+	for _, q := range queries {
+		if _, err := tx.Exec(q, contestID); err != nil {
+			return false, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return hadRating, nil
+}

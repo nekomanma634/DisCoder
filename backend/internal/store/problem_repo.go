@@ -89,3 +89,71 @@ func LoadProblemHeuristicConfig(contestID, problemID string) model.HeuristicConf
 	}
 	return cfg
 }
+
+// DeleteProblemFromPool は問題プール（problems テーブル）から指定問題を削除する。
+func (s *Store) DeleteProblemFromPool(problemID string) error {
+	_, err := s.db.Exec("DELETE FROM problems WHERE name = ?", problemID)
+	return err
+}
+
+// RemoveProblemFromContest は特定コンテスト内の該当問題に紐づく提出・AC記録を削除し、参加者スコアを再集計する。
+func (s *Store) RemoveProblemFromContest(contestID, problemID string) (hadRating bool, err error) {
+	var calcFlag, histCount int
+	_ = s.db.QueryRow("SELECT rating_calculated FROM contests WHERE id = ?", contestID).Scan(&calcFlag)
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM rating_history WHERE contest_id = ?", contestID).Scan(&histCount)
+	hadRating = calcFlag == 1 || histCount > 0
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(
+		"DELETE FROM heuristic_submissions WHERE contest_id = ? AND problem_id = ?",
+		contestID, problemID,
+	); err != nil {
+		return false, err
+	}
+
+	if _, err := tx.Exec(
+		"DELETE FROM ac_records WHERE contest_id = ? AND problem_id = ?",
+		contestID, problemID,
+	); err != nil {
+		return false, err
+	}
+
+	// アルゴリズム形式向けに、残存する AC 記録から参加者スコアと Upsolve スコアを再集計する
+	if _, err := tx.Exec(`
+		UPDATE contest_participants
+		SET
+			score = COALESCE((
+				SELECT SUM(COALESCE(p.score, 100))
+				FROM ac_records ar
+				LEFT JOIN problems p ON ar.problem_id = p.name
+				WHERE ar.contest_id = contest_participants.contest_id
+				  AND ar.user_id = contest_participants.user_id
+				  AND ar.is_upsolve = 0
+			), 0),
+			upsolve_score = COALESCE((
+				SELECT SUM(COALESCE(p.score, 100))
+				FROM ac_records ar
+				LEFT JOIN problems p ON ar.problem_id = p.name
+				WHERE ar.contest_id = contest_participants.contest_id
+				  AND ar.user_id = contest_participants.user_id
+				  AND ar.is_upsolve = 1
+			), 0)
+		WHERE contest_id = ?
+	`, contestID); err != nil {
+		return false, err
+	}
+
+	if _, err := tx.Exec("UPDATE contests SET ranking_finalized = 0 WHERE id = ?", contestID); err != nil {
+		return false, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return hadRating, nil
+}

@@ -369,3 +369,51 @@ func IsRankingEntriesEqual(a, b []model.WebRankingEntry) bool {
 	}
 	return true
 }
+
+// RebuildContestsIndex は frontend/public/contests/ 配下の全 meta.json を集約して index.json を再生成する。
+func (e *Exporter) RebuildContestsIndex() error {
+	webContestsRoot := filepath.Join(e.cfg.FrontendPublicDir, "contests")
+	if err := os.MkdirAll(webContestsRoot, os.ModePerm); err != nil {
+		return err
+	}
+
+	allContests := make([]model.WebContestMeta, 0)
+	if rootEntries, err := os.ReadDir(webContestsRoot); err == nil {
+		for _, re := range rootEntries {
+			if !re.IsDir() {
+				continue
+			}
+			mPath := filepath.Join(webContestsRoot, re.Name(), "meta.json")
+			if b, err := os.ReadFile(mPath); err == nil {
+				var cm model.WebContestMeta
+				if json.Unmarshal(b, &cm) == nil {
+					allContests = append(allContests, cm)
+				}
+			}
+		}
+	}
+	return fsutil.WriteJSONAtomic(filepath.Join(webContestsRoot, "index.json"), allContests)
+}
+
+// RemoveContestFromWeb は Web 公開済みのコンテストディレクトリを削除し、index.json を再生成する。
+func (e *Exporter) RemoveContestFromWeb(contestID string) error {
+	webContestDir := filepath.Join(e.cfg.FrontendPublicDir, "contests", contestID)
+	if err := os.RemoveAll(webContestDir); err != nil {
+		return err
+	}
+	return e.RebuildContestsIndex()
+}
+
+// RemoveContestProblemFromWeb は Web 公開済みのコンテストから対象問題フォルダを削除し、meta.json / ranking.json を更新する。
+func (e *Exporter) RemoveContestProblemFromWeb(contestID, problemID string) error {
+	webContestDir := filepath.Join(e.cfg.FrontendPublicDir, "contests", contestID)
+	if info, err := os.Stat(webContestDir); err != nil || !info.IsDir() {
+		// 未公開コンテストなら何もしない
+		return nil
+	}
+	if err := os.RemoveAll(filepath.Join(webContestDir, "problems", problemID)); err != nil {
+		return err
+	}
+	_, err := e.ExportContest(contestID)
+	return err
+}
