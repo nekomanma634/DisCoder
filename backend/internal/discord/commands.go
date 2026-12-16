@@ -283,5 +283,47 @@ func commandDefinitions() []*discordgo.ApplicationCommand {
 				},
 			},
 		},
+		{
+			Name:        "delete_contest",
+			Description: "【Admin専用】指定したコンテストをDB・ファイル・Web公開データから完全削除します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "削除するコンテストID (例: dbc001)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "confirm",
+					Description: "誤削除防止のため、削除するコンテストIDをもう一度入力してください",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "delete_problem",
+			Description: "【Admin専用】問題をプールまたは指定コンテストから削除します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "problem",
+					Description: "削除する問題ID (例: dbc001_a)",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "confirm",
+					Description: "誤削除防止のため、削除する問題IDをもう一度入力してください",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "contest",
+					Description: "省略時は問題プールから削除。指定時はそのコンテスト内からのみ除外",
+					Required:    false,
+				},
+			},
+		},
 	}
 }

@@ -373,3 +373,98 @@ func (b *Bot) handleAddProblem(s *discordgo.Session, i *discordgo.InteractionCre
 	log.Printf("[INFO] [SYSTEM] 問題 %s をコンテスト %s にコピーしました。\n", problemID, contestID)
 	editEphemeral(s, i, fmt.Sprintf("✅ **問題のコンテストへの追加が完了しました！**\n\n**問題ID**: `%s`\n**追加先**: コンテスト `%s`\n\n元の問題(`problems/`)はそのまま残っているため、他のコンテストでも再利用可能です。", problemID, contestID))
 }
+
+func (b *Bot) handleDeleteProblem(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, data discordgo.ApplicationCommandInteractionData) {
+	respondEphemeral(s, i, "⏳ 問題の削除処理を実行しています...")
+
+	if !b.isAdmin(user.ID) {
+		editEphemeral(s, i, "⛔ 権限がありません。このコマンドは Admin 専用です。")
+		return
+	}
+
+	var problemID, confirmID, contestID string
+	for _, opt := range data.Options {
+		switch opt.Name {
+		case "problem":
+			problemID = strings.TrimSpace(opt.StringValue())
+		case "confirm":
+			confirmID = strings.TrimSpace(opt.StringValue())
+		case "contest":
+			contestID = strings.TrimSpace(opt.StringValue())
+		}
+	}
+
+	if !isSafeEntityID(problemID) {
+		editEphemeral(s, i, "❌ エラー: 不正な問題IDです。")
+		return
+	}
+	if problemID != confirmID {
+		editEphemeral(s, i, fmt.Sprintf("⚠️ 確認用IDが一致しません。削除を実行するには `confirm` に `%s` を正確に入力してください。", problemID))
+		return
+	}
+
+	// ケース 1: コンテスト指定あり -> そのコンテスト内からのみ問題を除外
+	if contestID != "" {
+		if !isSafeEntityID(contestID) || !b.store.IsContestExists(contestID) {
+			editEphemeral(s, i, fmt.Sprintf("❌ エラー: コンテスト `%s` は存在しません。", contestID))
+			return
+		}
+
+		targetDir := filepath.Join("contests", contestID, "problems", problemID)
+		if _, err := os.Stat(targetDir); os.IsNotExist(err) {
+			editEphemeral(s, i, fmt.Sprintf("❌ エラー: コンテスト `%s` 内に問題 `%s` が見つかりません。", contestID, problemID))
+			return
+		}
+
+		hadRating, err := b.store.RemoveProblemFromContest(contestID, problemID)
+		if err != nil {
+			log.Printf("[ERROR] [DB] コンテスト内問題の削除失敗 (%s/%s): %v\n", contestID, problemID, err)
+			editEphemeral(s, i, fmt.Sprintf("❌ エラー: データベースの更新に失敗しました (%v)", err))
+			return
+		}
+
+		if err := os.RemoveAll(targetDir); err != nil {
+			log.Printf("[WARN] [SYSTEM] %s の削除に失敗: %v\n", targetDir, err)
+		}
+
+		if err := b.exporter.RemoveContestProblemFromWeb(contestID, problemID); err != nil {
+			log.Printf("[WARN] [EXPORT] Web側の問題削除反映に失敗 (%s/%s): %v\n", contestID, problemID, err)
+		}
+
+		ratingNote := ""
+		if hadRating {
+			if err := b.ratingSvc.RecalculateAllRatings(); err != nil {
+				log.Printf("[ERROR] [RATING] 問題除外後のレート再計算に失敗: %v\n", err)
+				ratingNote = "\n⚠️ レート再計算に失敗したため、手動で `/recalc_ratings` を実行してください。"
+			} else if err := b.exporter.ExportUsers(); err != nil {
+				log.Printf("[ERROR] [EXPORT] 問題除外後のユーザーJSON出力に失敗: %v\n", err)
+				ratingNote = "\n⚠️ ユーザーJSONの更新に失敗したため、手動で `/recalc_ratings` を実行してください。"
+			} else {
+				ratingNote = "\n🔄 レート計算済みのコンテストだったため、レーティングを再計算・同期しました。"
+			}
+		}
+
+		log.Printf("[INFO] [SYSTEM] Admin %s がコンテスト %s から問題 %s を削除しました。\n", user.Username, contestID, problemID)
+		editEphemeral(s, i, fmt.Sprintf("🗑️ **コンテスト `%s` から問題 `%s` を除外しました。**\n該当問題の提出・AC記録を削除し、順位表・公開データを更新しました。（問題プール `problems/%s/` は維持されます）%s", contestID, problemID, problemID, ratingNote))
+		return
+	}
+
+	// ケース 2: コンテスト未指定 -> 問題プールから削除
+	if !b.store.IsProblemExists(problemID) {
+		editEphemeral(s, i, fmt.Sprintf("❌ エラー: 問題 `%s` は問題プールに登録されていません。", problemID))
+		return
+	}
+
+	if err := b.store.DeleteProblemFromPool(problemID); err != nil {
+		log.Printf("[ERROR] [DB] 問題プールからの削除失敗 (%s): %v\n", problemID, err)
+		editEphemeral(s, i, fmt.Sprintf("❌ エラー: データベースからの削除に失敗しました (%v)", err))
+		return
+	}
+
+	if err := os.RemoveAll(filepath.Join("problems", problemID)); err != nil {
+		log.Printf("[WARN] [SYSTEM] problems/%s の削除に失敗: %v\n", problemID, err)
+	}
+
+	log.Printf("[INFO] [SYSTEM] Admin %s が問題プールから問題 %s を削除しました。\n", user.Username, problemID)
+	editEphemeral(s, i, fmt.Sprintf("🗑️ **問題プールから問題 `%s` を削除しました。**\n`problems` テーブルおよび `problems/%s/` を削除しました。\n※すでに別コンテストへ `/add_problem` でコピー済みの問題も消す場合は、`contest` オプションを指定して再実行してください。", problemID, problemID))
+}

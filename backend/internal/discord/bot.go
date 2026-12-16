@@ -2,6 +2,7 @@ package discord
 
 import (
 	"log"
+	"strings"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -108,6 +109,10 @@ func (b *Bot) handleInteractionCreate(s *discordgo.Session, i *discordgo.Interac
 		b.handleSetRole(s, i, user, data)
 	case "sandbox":
 		b.handleSandbox(s, i, user, data)
+	case "delete_contest":
+		b.handleDeleteContest(s, i, user, data)
+	case "delete_problem":
+		b.handleDeleteProblem(s, i, user, data)
 	}
 }
 
@@ -166,4 +171,11 @@ func editEphemeral(s *discordgo.Session, i *discordgo.InteractionCreate, newCont
 	_, _ = s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 		Content: &newContent,
 	})
+}
+
+func isSafeEntityID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	return !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
 }
