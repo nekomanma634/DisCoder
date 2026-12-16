@@ -92,7 +92,7 @@ export const ADMIN_COMMAND_SHEET: readonly CommandSheetItem[] = [
     desc: '既存の問題を指定したコンテストに追加します',
   },
   {
-    syntax: '/import_md file:<.md>',
+    syntax: '/import_md file:<.md> [type]',
     copyText: '/import_md',
     role: 'Staff+',
     desc: 'メタデータ付き Markdown からコンテストや問題を自動構築します',
@@ -126,5 +126,17 @@ export const ADMIN_COMMAND_SHEET: readonly CommandSheetItem[] = [
     copyText: '/sandbox action:status',
     role: 'Admin',
     desc: 'ジャッジ用 Docker サンドボックスコンテナの状態確認・起動・停止・削除を行います',
+  },
+  {
+    syntax: '/delete_contest contest:<ID> confirm:<ID>',
+    copyText: '/delete_contest contest:',
+    role: 'Admin',
+    desc: '指定コンテストを DB・ファイル・Web 公開データから完全削除します（confirm に同じ ID を再入力）',
+  },
+  {
+    syntax: '/delete_problem problem:<ID> confirm:<ID> [contest]',
+    copyText: '/delete_problem problem:',
+    role: 'Admin',
+    desc: '問題をプールから削除します。contest 指定時はそのコンテスト内からのみ除外し順位表・レートを再計算します',
   },
 ];
