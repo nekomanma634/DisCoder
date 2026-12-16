@@ -43,6 +43,9 @@ export default function Navbar() {
             <Button component={Link} to="/ranking" sx={{ color: 'white', display: 'block' }}>
               ランキング
             </Button>
+            <Button component={Link} to="/editor" color="inherit" sx={{ textTransform: 'none' }}>
+              MDエディター
+            </Button>
           </Box>
         </Toolbar>
       </Container>

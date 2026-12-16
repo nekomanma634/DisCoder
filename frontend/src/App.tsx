@@ -7,13 +7,14 @@ import Navbar from './components/Navbar';
 import { ROUTES } from './constants/routes';
 import { discoderTheme } from './them/theme';
 
-const Home = lazy(() => import('./pages/Home'));
-const ContestList = lazy(() => import('./pages/ContestList'));
-const ContestDetail = lazy(() => import('./pages/ContestDetail'));
-const ContestRanking = lazy(() => import('./pages/ContestRanking'));
-const ProblemDetail = lazy(() => import('./pages/ProblemDetail'));
-const UserRanking = lazy(() => import('./pages/UserRanking'));
-const UserProfile = lazy(() => import('./pages/UserProfile'));
+const Home            = lazy(() => import('./pages/Home'));
+const ContestList     = lazy(() => import('./pages/ContestList'));
+const ContestDetail   = lazy(() => import('./pages/ContestDetail'));
+const ContestRanking  = lazy(() => import('./pages/ContestRanking'));
+const ProblemDetail   = lazy(() => import('./pages/ProblemDetail'));
+const UserRanking     = lazy(() => import('./pages/UserRanking'));
+const UserProfile     = lazy(() => import('./pages/UserProfile'));
+const MarkdownEditor  = lazy(() => import('./pages/MarkdownEditor'));
 
 function AppRoutes() {
   const location = useLocation();
@@ -38,6 +39,8 @@ function AppRoutes() {
           <Route path="/contests/:contestId" element={<ContestDetail />} />
           {/* 問題ページ */}
           <Route path="/contests/:contestId/tasks/:taskId" element={<ProblemDetail />} />
+          {/* Markdown エディター */}
+          <Route path={ROUTES.editor} element={<MarkdownEditor />} />
         </Routes>
       </Suspense>
     </ErrorBoundary>
