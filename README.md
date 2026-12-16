@@ -84,7 +84,7 @@ Discord のスラッシュコマンドから問題の登録・提出・ジャッ
   - スラッシュコマンド処理を `user` / `submit` / `problem` / `contest` の 4 ファイルへ分割し、`Admin` / `Staff` 権限チェックと Ephemeral 応答ヘルパーを共通化しています。
   - DM チャンネル作成は実際に DM 通知を行う `/submit`・`/test_problem` 時のみに遅延し、DM 受信設定に関わらず他コマンドが動作するようにしています。
 - **純粋ロジック分離と単体テスト（`go test ./...`）**
-  - IRT レーティング計算（`internal/rating`）、Scorer 出力解析・実行時間フォーマット（`internal/judge`）、お知らせ構文解析・ランキング差分比較（`internal/exporter`）、設定間隔パーサー（`internal/config`）を純粋関数として分離し、Docker や Discord に依存せずテスト可能にしています。
+  - IRT レーティング計算（`internal/rating`）、Scorer 出力解析・実行時間フォーマット（`internal/judge`）、お知らせ構文解析・ランキング差分比較（`internal/exporter`）、設定間隔パーサー（`internal/config`）、DB 削除・再集計処理（`internal/store`）を自動テストで検証しています。
 
 ---
 
@@ -297,6 +297,8 @@ Score = 123456
 | `/test_problem problem:<ID> file:<添付>` | Admin | 想定解などの検証実行（順位・レートに無影響） |
 | `/set_role target:<User> role:<role>` | Admin | ユーザーのロール（`admin` / `staff` / `user`）を変更 |
 | `/sandbox action:<action>` | Admin | ジャッジ用コンテナの操作（`status` / `start` / `stop` / `delete`） |
+| `/delete_contest contest:<ID> confirm:<ID>` | Admin | コンテストをDB・ファイル・Web公開データから完全削除 |
+| `/delete_problem problem:<ID> confirm:<ID> [contest]` | Admin | 問題をプールまたは指定コンテストから削除 |
 
 ---
 
