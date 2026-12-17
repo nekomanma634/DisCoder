@@ -10,7 +10,7 @@ export const GUIDE_TITLES: Record<Exclude<GuideKey, null>, string> = {
 };
 
 export const DISCORD_QUICK_COMMANDS = [
-  { cmd: '/register', note: 'ユーザー登録' },
+  { cmd: '/register handle:<希望名>', note: 'ユーザー登録' },
   { cmd: '/join_contest contest:<ID>', note: '参加登録' },
   { cmd: '/submit contest:<ID> problem:<ID>', note: '提出' },
 ] as const;
@@ -40,14 +40,24 @@ export interface CommandSheetItem {
 
 export const USER_COMMAND_SHEET: readonly CommandSheetItem[] = [
   {
-    syntax: '/register',
-    copyText: '/register',
-    desc: 'Discoder にユーザー登録します（初回のみ必要）',
+    syntax: '/register handle:<希望名>',
+    copyText: '/register handle:',
+    desc: 'Web 公開用の希望ハンドルネーム（2〜20文字・重複不可）で登録します。Discord のユーザー名・ID は公開されません',
+  },
+  {
+    syntax: '/change_handle handle:<新しい希望名>',
+    copyText: '/change_handle handle:',
+    desc: 'Web サイトに表示されるハンドルネームを変更します（公開プロフィール URL は維持されます）',
+  },
+  {
+    syntax: '/toggle_avatar visible:<true|false>',
+    copyText: '/toggle_avatar visible:',
+    desc: 'Web サイト上でのアイコン画像の公開／非表示を切り替えます（公開時はサーバー経由で保存・配信）',
   },
   {
     syntax: '/profile',
     copyText: '/profile',
-    desc: '自分の登録情報と現在のロールを確認します',
+    desc: '自分のハンドルネーム・公開プロフィール ID・ロール・レート・アイコン表示設定を確認します',
   },
   {
     syntax: '/join_contest contest:<ID>',

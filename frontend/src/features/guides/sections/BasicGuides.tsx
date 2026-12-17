@@ -22,7 +22,10 @@ export function HowtoGuide() {
           title: 'アカウント登録',
           body: (
             <>
-              Discord サーバー上で <InlineCode>/register</InlineCode> を実行します。初回のみ必要です。
+              Discord サーバー上で <InlineCode>/register handle:&lt;希望名&gt;</InlineCode> を実行します。初回のみ必要です。
+              <Typography variant="body2" sx={{ color: COLORS.textSecondary, mt: 0.75 }}>
+              Web サイト上ではここで登録したハンドルネームとランダムな公開 ID のみが表示され、Discord のユーザー名や ID、CDN URL は公開されません。登録後も <InlineCode>/change_handle</InlineCode> でハンドルネームの変更、<InlineCode>/toggle_avatar</InlineCode> でアイコン表示の ON/OFF が可能です。
+            </Typography>
             </>
           ),
         },

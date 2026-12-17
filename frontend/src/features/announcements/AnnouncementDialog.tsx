@@ -155,21 +155,9 @@ export default function AnnouncementDialog({ announcement, onClose }: Announceme
                 px: 2.5,
                 py: 1.25,
                 bgcolor: COLORS.bgSubtle,
-                justifyContent: announcement.discord_url ? 'space-between' : 'flex-end',
+                justifyContent: 'flex-end'
               }}
             >
-              {announcement.discord_url && (
-                <Button
-                  component="a"
-                  href={announcement.discord_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  size="small"
-                  sx={{ color: COLORS.link, textTransform: 'none' }}
-                >
-                  Discord で開く ↗
-                </Button>
-              )}
               <Button onClick={onClose} size="small" variant="outlined" sx={ACTION_BUTTON_SX}>
                 閉じる
               </Button>

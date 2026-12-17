@@ -33,6 +33,7 @@ import RoleBadge from '../components/RoleBadge';
 import SearchField from '../components/SearchField';
 import { ROUTES } from '../constants/routes';
 import { COLORS } from '../constants/tokens';
+import { resolvePublicAssetUrl } from '../utils/fetch';
 import {
   buildRankedUsers,
   getRankBadge,
@@ -199,7 +200,7 @@ export default function UserRanking() {
 
                       return (
                         <TableRow
-                          key={user.discord_id}
+                          key={user.id}
                           hover
                           sx={{ bgcolor: displayRank ? getRowBgColor(rank) : undefined }}
                         >
@@ -210,7 +211,7 @@ export default function UserRanking() {
                           <TableCell>
                             <Box
                               component={Link}
-                              to={ROUTES.userProfile(user.discord_id)}
+                              to={ROUTES.userProfile(user.id)}
                               sx={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -221,15 +222,15 @@ export default function UserRanking() {
                               }}
                             >
                               <Avatar
-                                src={user.avatar_url || undefined}
-                                alt={user.display_name}
+                                src={resolvePublicAssetUrl(user.avatar_url) || undefined}
+                                alt={user.handle}
                                 sx={{
                                   width: 36,
                                   height: 36,
                                   border: `2px solid ${user.color_hex || '#808080'}`,
                                 }}
                               >
-                                {user.display_name.slice(0, 1).toUpperCase()}
+                                {user.handle.slice(0, 1).toUpperCase()}
                               </Avatar>
                               <Box>
                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
@@ -241,13 +242,10 @@ export default function UserRanking() {
                                       fontWeight: 'bold',
                                     }}
                                   >
-                                    {user.display_name}
+                                    {user.handle}
                                   </Typography>
                                   <RoleBadge role={user.role} variant="chip" />
                                 </Box>
-                                <Typography variant="caption" color="text.secondary">
-                                  @{user.username}
-                                </Typography>
                               </Box>
                             </Box>
                           </TableCell>

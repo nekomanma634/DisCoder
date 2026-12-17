@@ -55,7 +55,8 @@ describe('contests/logic', () => {
     const entries: RankingEntry[] = [
       {
         rank: 1,
-        username: 'u1',
+        user_id: 'uid1',
+        handle: 'u1',
         score: 300,
         last_ac: '2026-06-15T12:10:00Z',
         solved: {
@@ -65,7 +66,8 @@ describe('contests/logic', () => {
       },
       {
         rank: 2,
-        username: 'u2',
+        user_id: 'uid2',
+        handle: 'u2',
         score: 80,
         last_ac: '2026-06-15T12:15:00Z',
         solved: {

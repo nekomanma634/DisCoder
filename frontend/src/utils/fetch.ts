@@ -9,12 +9,19 @@ const isInvalidPublicResponse = (res: Response): boolean => {
   return !res.ok || contentType.includes('text/html');
 };
 
+export function buildPublicUrl(path: string, cacheBust?: boolean): string {
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const url = `${normalizedBase}${path.replace(/^\/+/, '')}`;
+  if (!cacheBust) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}t=${Date.now()}`;
+}
+
 export function resolvePublicAssetUrl(path?: string | null): string {
   if (!path) return '';
   if (/^https?:\/\//i.test(path)) return path;
-  const base = import.meta.env.BASE_URL || '/';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  return `${normalizedBase}${path.replace(/^\/+/, '')}`;
+  return buildPublicUrl(path, false);
 }
 
 export interface FetchPublicOptions {

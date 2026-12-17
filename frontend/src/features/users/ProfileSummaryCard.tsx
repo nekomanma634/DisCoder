@@ -15,6 +15,7 @@ import { getNextTierInfo, getTierByRating } from '../../constants/rating';
 import { COLORS } from '../../constants/tokens';
 import type { RatingHistoryItem, UserDetail } from '../../types/discoder';
 import { formatDateYmd } from '../../utils/format';
+import { resolvePublicAssetUrl } from '../../utils/fetch';
 
 interface ProfileSummaryCardProps {
   user: UserDetail;
@@ -30,8 +31,8 @@ export default function ProfileSummaryCard({ user, latestItem }: ProfileSummaryC
     <Panel>
       <Box sx={{ p: 2.5, display: 'flex', alignItems: 'center', gap: 2 }}>
         <Avatar
-          src={user.avatar_url || undefined}
-          alt={user.display_name}
+          src={resolvePublicAssetUrl(user.avatar_url) || undefined}
+          alt={user.handle}
           sx={{
             width: 64,
             height: 64,
@@ -40,7 +41,7 @@ export default function ProfileSummaryCard({ user, latestItem }: ProfileSummaryC
             flexShrink: 0,
           }}
         >
-          {user.display_name.slice(0, 1).toUpperCase()}
+          {user.handle.slice(0, 1).toUpperCase()}
         </Avatar>
 
         <Box sx={{ minWidth: 0 }}>
@@ -54,13 +55,10 @@ export default function ProfileSummaryCard({ user, latestItem }: ProfileSummaryC
                 lineHeight: 1.3,
               }}
             >
-              {user.display_name}
+              {user.handle}
             </Typography>
             <RoleBadge role={user.role} variant="tag" />
           </Box>
-          <Typography variant="caption" sx={{ color: COLORS.textSecondary, display: 'block' }} noWrap>
-            @{user.username}
-          </Typography>
         </Box>
       </Box>
 
