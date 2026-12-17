@@ -21,6 +21,8 @@ type Exporter struct {
 	store          *store.Store
 	cfg            *config.Config
 	announcementMu sync.Mutex
+	unlockMu       sync.Mutex
+	unlockTimers   map[string]*time.Timer
 }
 
 func New(st *store.Store, cfg *config.Config) *Exporter {

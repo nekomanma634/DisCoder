@@ -223,11 +223,6 @@ func (sc *Scheduler) RegisterDefaultJobs(
 			return exp.SyncAnnouncementsFromDiscord(s)
 		})
 	}
-
-	_ = sc.AddInterval("contest_problem_unlock", 30*time.Second, true, func(ctx context.Context, s *discordgo.Session) error {
-		_, err := exp.PublishStartedContests()
-		return err
-	})
 }
 
 func (sc *Scheduler) registerJob(name string, kind JobKind, nextRun time.Time) (*scheduledJob, context.Context) {
