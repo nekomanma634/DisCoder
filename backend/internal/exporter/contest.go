@@ -13,6 +13,7 @@ import (
 )
 
 // ExportContest は指定コンテストの問題・メタデータ・index.json・初回ランキングを Web 公開用へ出力する。
+// ExportContest は指定コンテストの問題・メタデータ・index.json・初回ランキングを Web 公開用へ出力する。
 func (e *Exporter) ExportContest(contestID string) (int, error) {
 	srcContestDir := filepath.Join("contests", contestID)
 	if _, err := os.Stat(srcContestDir); os.IsNotExist(err) {
@@ -36,17 +37,21 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 	}
 
 	startStr, endStr := "", ""
+	isBeforeStart := false
 	if st, et, err := e.store.GetContestTimes(contestID); err == nil {
 		startStr = st.Format(time.RFC3339)
 		endStr = et.Format(time.RFC3339)
+		isBeforeStart = time.Now().Before(st)
 	}
 
-	// 2. problems フォルダの走査とコピー (in/out はコピーしない)
+	// 2. problems フォルダの走査とコピー (開始前は出力せず、既存の公開問題も削除する)
 	srcProblemsDir := filepath.Join(srcContestDir, "problems")
 	dstProblemsDir := filepath.Join(dstContestDir, "problems")
 	problemsMeta := make([]model.WebProblemMeta, 0)
 
-	if pEntries, err := os.ReadDir(srcProblemsDir); err == nil {
+	if isBeforeStart {
+		_ = os.RemoveAll(dstProblemsDir)
+	} else if pEntries, err := os.ReadDir(srcProblemsDir); err == nil {
 		for _, pEntry := range pEntries {
 			if !pEntry.IsDir() {
 				continue
@@ -104,22 +109,7 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 	}
 
 	// 4. public/contests/ 内の全 meta.json を集約して index.json を再生成
-	allContests := make([]model.WebContestMeta, 0)
-	if rootEntries, err := os.ReadDir(webContestsRoot); err == nil {
-		for _, re := range rootEntries {
-			if !re.IsDir() {
-				continue
-			}
-			mPath := filepath.Join(webContestsRoot, re.Name(), "meta.json")
-			if b, err := os.ReadFile(mPath); err == nil {
-				var cm model.WebContestMeta
-				if json.Unmarshal(b, &cm) == nil {
-					allContests = append(allContests, cm)
-				}
-			}
-		}
-	}
-	if err := fsutil.WriteJSONAtomic(filepath.Join(webContestsRoot, "index.json"), allContests); err != nil {
+	if err := e.RebuildContestsIndex(); err != nil {
 		return 0, err
 	}
 
@@ -128,7 +118,11 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 		log.Printf("[WARN] [EXPORT] 初回ランキング出力に失敗 (%s): %v\n", contestID, err)
 	}
 
-	log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
+	if isBeforeStart {
+		log.Printf("[INFO] [SYSTEM] コンテスト %s は開始前のため、概要のみWeb用にエクスポートしました（問題は開始後に自動公開）。\n", contestID)
+	} else {
+		log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
+	}
 	return len(problemsMeta), nil
 }
 
@@ -418,4 +412,58 @@ func (e *Exporter) RemoveContestProblemFromWeb(contestID, problemID string) erro
 	}
 	_, err := e.ExportContest(contestID)
 	return err
+}
+
+// PublishStartedContests は Web 公開済みのコンテストのうち、開始時刻を過ぎたのに
+// 問題が未出力（meta.json の problems が空）のものを検知して再エクスポートする。
+func (e *Exporter) PublishStartedContests() (int, error) {
+	webContestsRoot := filepath.Join(e.cfg.FrontendPublicDir, "contests")
+	entries, err := os.ReadDir(webContestsRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+
+	now := time.Now()
+	published := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		contestID := entry.Name()
+		metaPath := filepath.Join(webContestsRoot, contestID, "meta.json")
+		raw, err := os.ReadFile(metaPath)
+		if err != nil {
+			continue
+		}
+
+		var meta model.WebContestMeta
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			continue
+		}
+		if len(meta.Problems) > 0 {
+			continue
+		}
+
+		startTime, err := time.Parse(time.RFC3339, meta.StartTime)
+		if err != nil || now.Before(startTime) {
+			continue
+		}
+
+		srcProblemsDir := filepath.Join("contests", contestID, "problems")
+		srcEntries, err := os.ReadDir(srcProblemsDir)
+		if err != nil || len(srcEntries) == 0 {
+			continue
+		}
+
+		if _, err := e.ExportContest(contestID); err != nil {
+			log.Printf("[ERROR] [EXPORT] 開始済みコンテスト %s の問題自動公開に失敗: %v\n", contestID, err)
+			continue
+		}
+		log.Printf("[INFO] [EXPORT] コンテスト %s が開始時刻に達したため問題を公開しました。\n", contestID)
+		published++
+	}
+	return published, nil
 }
