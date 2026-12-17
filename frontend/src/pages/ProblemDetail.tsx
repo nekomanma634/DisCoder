@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
+  Alert,
   Container,
   Card,
   CardContent,
@@ -19,7 +20,15 @@ import MarkdownRenderer from '../components/MarkdownRenderer';
 import { ROUTES } from '../constants/routes';
 import { useAsyncData } from '../hooks/useAsyncData';
 
-const INITIAL_PROBLEM: ProblemDetailBundle = { content: '', config: null };
+interface ProblemPageData extends ProblemDetailBundle {
+  isBeforeStart: boolean;
+}
+
+const INITIAL_PROBLEM: ProblemPageData = {
+  content: '',
+  config: null,
+  isBeforeStart: false,
+};
 
 export default function ProblemDetail() {
   const { contestId, taskId } = useParams();
@@ -28,7 +37,19 @@ export default function ProblemDetail() {
   const [tabIndex, setTabIndex] = useState(0);
 
   const { data, loading } = useAsyncData(
-    (signal) => discoderApi.getProblemDetail(safeContestId, safeTaskId, signal),
+    async (signal): Promise<ProblemPageData> => {
+      const contestDetail = await discoderApi.getContestDetail(safeContestId, signal);
+      const startTime = contestDetail.meta?.start_time;
+      const startMs = startTime ? new Date(startTime).getTime() : NaN;
+      const isBeforeStart = !Number.isNaN(startMs) && Date.now() < startMs;
+
+      if (isBeforeStart) {
+        return { content: '', config: null, isBeforeStart: true };
+      }
+
+      const problem = await discoderApi.getProblemDetail(safeContestId, safeTaskId, signal);
+      return { ...problem, isBeforeStart: false };
+    },
     [safeContestId, safeTaskId],
     { initialData: INITIAL_PROBLEM, enabled: Boolean(contestId && taskId) }
   );
@@ -37,7 +58,22 @@ export default function ProblemDetail() {
     return <LoadingSpinner mt={10} />;
   }
 
-  const { content, config } = data;
+  const { content, config, isBeforeStart } = data;
+
+  if (isBeforeStart) {
+    return (
+      <Container maxWidth="lg">
+        <Box sx={{ mb: 2 }}>
+          <Button component={Link} to={ROUTES.contestDetail(safeContestId)} variant="text" size="small">
+            ← コンテストページへ戻る
+          </Button>
+        </Box>
+        <Alert severity="warning">
+          このコンテストはまだ開始されていないため、問題文を閲覧できません。開始時刻になってから再度アクセスしてください。
+        </Alert>
+      </Container>
+    );
+  }
 
   return (
     <Container maxWidth="lg">
@@ -71,7 +107,13 @@ export default function ProblemDetail() {
               <Divider />
             </Box>
 
-            <MarkdownRenderer content={content} />
+            {content.trim() === '' ? (
+              <Alert severity="info" sx={{ mt: 2 }}>
+                問題文がまだ公開されていません。コンテスト開始直後の場合は、数十秒待ってからページを再読み込みしてください。
+              </Alert>
+            ) : (
+              <MarkdownRenderer content={content} />
+            )}
 
             <Box sx={{ mt: 4, display: 'flex', justifyContent: 'center' }}>
               <Button variant="contained" color="secondary" size="large" onClick={() => setTabIndex(1)}>

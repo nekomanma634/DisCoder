@@ -1,5 +1,6 @@
 import { useParams, Link } from 'react-router-dom';
 import {
+  Alert,
   Container,
   Card,
   CardContent,
@@ -40,6 +41,8 @@ export default function ContestDetail() {
 
   const { content, meta } = data;
   const problems = meta?.problems ?? [];
+  const startMs = meta?.start_time ? new Date(meta.start_time).getTime() : NaN;
+  const isBeforeStart = !Number.isNaN(startMs) && Date.now() < startMs;
 
   return (
     <Container maxWidth="lg">
@@ -84,10 +87,14 @@ export default function ContestDetail() {
           </Typography>
           <Divider sx={{ mb: 2 }} />
 
-          {!meta || problems.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              このコンテストにはまだ問題が登録されていません。
-            </Typography>
+          {isBeforeStart ? (
+            <Alert severity="info">
+              コンテスト開始前のため、問題はまだ公開されていません。開始時刻になると閲覧できるようになります。
+            </Alert>
+          ) : !meta || problems.length === 0 ? (
+            <Alert severity="info">
+              問題データがまだ公開されていません。コンテスト開始直後の場合は、数十秒待ってからページを再読み込みしてください。
+            </Alert>
           ) : (
             <TableContainer component={Paper} variant="outlined">
               <Table>
