@@ -12,7 +12,6 @@ import (
 
 	"discoder/internal/fsutil"
 	"discoder/internal/model"
-	"discoder/internal/rating"
 )
 
 var announcementHeaderRegex = regexp.MustCompile(`^(?:\[([^\[\]]+)\]|【([^【】]+)】)\s*(.*)$`)
@@ -68,13 +67,7 @@ func (e *Exporter) SyncAnnouncementsFromDiscord(s *discordgo.Session) error {
 	e.announcementMu.Lock()
 	defer e.announcementMu.Unlock()
 
-	channelID := e.cfg.AnnouncementChannelID
-	guildID := ""
-	if ch, err := s.Channel(channelID); err == nil && ch != nil {
-		guildID = ch.GuildID
-	}
-
-	messages, err := s.ChannelMessages(channelID, 50, "", "", "")
+	messages, err := s.ChannelMessages(e.cfg.AnnouncementChannelID, 50, "", "", "")
 	if err != nil {
 		return err
 	}
@@ -98,22 +91,24 @@ func (e *Exporter) SyncAnnouncementsFromDiscord(s *discordgo.Session) error {
 			continue
 		}
 
-		authorName := ""
+		// Discord の生ユーザー名・CDN URL ではなく、DisCoder 登録ハンドルと洗浄済みアバターのみを使用
+		authorName := "運営"
 		authorAvatar := ""
 		if m.Author != nil {
-			authorName = rating.DiscordDisplayName(m.Author)
-			authorAvatar = m.Author.AvatarURL("64")
+			if u, err := e.store.GetUserByDiscordID(m.Author.ID); err == nil && u != nil {
+				if u.Handle != "" {
+					authorName = u.Handle
+				}
+				if !u.HideAvatar && u.AvatarFile != "" {
+					authorAvatar = u.AvatarFile
+				}
+			}
 		}
 
 		var editedAt *string
 		if m.EditedTimestamp != nil {
 			formatted := m.EditedTimestamp.Local().Format(time.RFC3339)
 			editedAt = &formatted
-		}
-
-		discordURL := ""
-		if guildID != "" {
-			discordURL = "https://discord.com/channels/" + guildID + "/" + channelID + "/" + m.ID
 		}
 
 		var images []string
@@ -132,7 +127,6 @@ func (e *Exporter) SyncAnnouncementsFromDiscord(s *discordgo.Session) error {
 			AuthorAvatar: authorAvatar,
 			PublishedAt:  m.Timestamp.Local().Format(time.RFC3339),
 			EditedAt:     editedAt,
-			DiscordURL:   discordURL,
 			Images:       images,
 		})
 	}
@@ -143,7 +137,6 @@ func (e *Exporter) SyncAnnouncementsFromDiscord(s *discordgo.Session) error {
 
 	payload := model.WebAnnouncementsPayload{
 		UpdatedAt:     time.Now().Local().Format(time.RFC3339),
-		ChannelID:     channelID,
 		Announcements: items,
 	}
 

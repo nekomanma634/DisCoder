@@ -168,7 +168,8 @@ func (e *Exporter) BuildWebRankingEntries(contestID string, includeUpsolve bool)
 
 		entries = append(entries, model.WebRankingEntry{
 			Rank:           idx + 1,
-			Username:       p.Username,
+			UserID:         p.PublicID,
+			Handle:         p.Handle,
 			Score:          p.Score,
 			LastAC:         lastACStr,
 			JoinedAfterEnd: p.JoinedAfterEnd,
@@ -341,7 +342,8 @@ func IsRankingEntriesEqual(a, b []model.WebRankingEntry) bool {
 	}
 	for i := range a {
 		if a[i].Rank != b[i].Rank ||
-			a[i].Username != b[i].Username ||
+			a[i].UserID != b[i].UserID ||
+			a[i].Handle != b[i].Handle ||
 			a[i].Score != b[i].Score ||
 			a[i].JoinedAfterEnd != b[i].JoinedAfterEnd {
 			return false

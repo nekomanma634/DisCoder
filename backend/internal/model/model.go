@@ -40,8 +40,9 @@ type HeuristicConfigMeta struct {
 
 // ContestParticipant は順位表の1参加者を表す。
 type ContestParticipant struct {
-	UserID         string
-	Username       string
+	UserID         string // 内部用 (discord_id)
+	PublicID       string // Web公開用 ID
+	Handle         string // Web公開用ハンドルネーム
 	Score          int
 	JoinedAt       time.Time
 	LastAC         *time.Time
@@ -75,16 +76,18 @@ type ContestBasicInfo struct {
 
 // UserProfileRecord は users テーブルの1レコードを表す。
 type UserProfileRecord struct {
-	DiscordID    string
-	Username     string
-	DisplayName  string
-	AvatarURL    string
-	Role         string
-	Rating       int
-	InnerRating  float64
-	MaxRating    int
-	RatedMatches int
-	RegisteredAt time.Time
+	DiscordID        string
+	PublicID         string
+	Handle           string
+	AvatarFile       string
+	AvatarSourceHash string
+	HideAvatar       bool
+	Role             string
+	Rating           int
+	InnerRating      float64
+	MaxRating        int
+	RatedMatches     int
+	RegisteredAt     time.Time
 }
 
 // RatingHistoryRecord は rating_history テーブルの取得レコードを表す。
@@ -182,7 +185,8 @@ type WebSolvedProblem struct {
 
 type WebRankingEntry struct {
 	Rank           int                         `json:"rank"`
-	Username       string                      `json:"username"`
+	UserID         string                      `json:"user_id"`
+	Handle         string                      `json:"handle"`
 	Score          int                         `json:"score"`
 	LastAC         *string                     `json:"last_ac"`
 	JoinedAfterEnd bool                        `json:"joined_after_end,omitempty"`
@@ -199,9 +203,8 @@ type WebContestRanking struct {
 }
 
 type WebUserSummary struct {
-	DiscordID    string `json:"discord_id"`
-	Username     string `json:"username"`
-	DisplayName  string `json:"display_name"`
+	ID           string `json:"id"`
+	Handle       string `json:"handle"`
 	AvatarURL    string `json:"avatar_url"`
 	Role         string `json:"role"`
 	Rating       int    `json:"rating"`
@@ -246,12 +249,10 @@ type WebAnnouncement struct {
 	AuthorAvatar string   `json:"author_avatar"`
 	PublishedAt  string   `json:"published_at"`
 	EditedAt     *string  `json:"edited_at,omitempty"`
-	DiscordURL   string   `json:"discord_url,omitempty"`
 	Images       []string `json:"images,omitempty"`
 }
 
 type WebAnnouncementsPayload struct {
 	UpdatedAt     string            `json:"updated_at"`
-	ChannelID     string            `json:"channel_id"`
 	Announcements []WebAnnouncement `json:"announcements"`
 }

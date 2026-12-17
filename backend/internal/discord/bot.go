@@ -73,14 +73,18 @@ func (b *Bot) handleInteractionCreate(s *discordgo.Session, i *discordgo.Interac
 	}
 
 	go func(u *discordgo.User) {
-		if _, isReg, err := b.store.GetUserRole(u.ID); err == nil && isReg {
-			_ = b.store.UpdateUserDiscordProfile(u.ID, u.Username, rating.DiscordDisplayName(u), u.AvatarURL("256"))
+		if err := b.ratingSvc.SyncSingleUserAvatar(u); err != nil {
+			log.Printf("[WARN] [AVATAR] アバター同期失敗: %v\n", err)
 		}
 	}(user)
 
 	switch data.Name {
 	case "register":
-		b.handleRegister(s, i, user)
+		b.handleRegister(s, i, user, data)
+	case "change_handle":
+		b.handleChangeHandle(s, i, user, data)
+	case "toggle_avatar":
+		b.handleToggleAvatar(s, i, user, data)
 	case "profile":
 		b.handleProfile(s, i, user)
 	case "join_contest":

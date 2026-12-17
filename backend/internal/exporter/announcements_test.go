@@ -55,10 +55,11 @@ func TestIsRankingEntriesEqual(t *testing.T) {
 
 	a := []model.WebRankingEntry{
 		{
-			Rank:     1,
-			Username: "alice",
-			Score:    100,
-			LastAC:   &tUTC,
+			Rank:   1,
+			UserID: "abc1234567",
+			Handle: "alice",
+			Score:  100,
+			LastAC: &tUTC,
 			Solved: map[string]model.WebSolvedProblem{
 				"A": {Score: 100, RawScore: &raw, ACTime: tUTC},
 			},
@@ -66,10 +67,11 @@ func TestIsRankingEntriesEqual(t *testing.T) {
 	}
 	b := []model.WebRankingEntry{
 		{
-			Rank:     1,
-			Username: "alice",
-			Score:    100,
-			LastAC:   &tJST,
+			Rank:   1,
+			UserID: "abc1234567",
+			Handle: "alice",
+			Score:  100,
+			LastAC: &tJST,
 			Solved: map[string]model.WebSolvedProblem{
 				"A": {Score: 100, RawScore: &raw, ACTime: tJST},
 			},

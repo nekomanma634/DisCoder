@@ -150,13 +150,13 @@ func (b *Bot) handleImportMD(s *discordgo.Session, i *discordgo.InteractionCreat
 }
 
 func (b *Bot) handleJoinContest(s *discordgo.Session, i *discordgo.InteractionCreate, user *discordgo.User, data discordgo.ApplicationCommandInteractionData) {
-	_, isReg, err := b.store.GetUserRole(user.ID)
+	u, err := b.store.GetUserByDiscordID(user.ID)
 	if err != nil {
 		respondEphemeral(s, i, "データベースエラーが発生しました。")
 		return
 	}
-	if !isReg {
-		respondEphemeral(s, i, "❌ 未登録です。コンテストに参加するには、先に `/register` を実行してシステムに登録してください。")
+	if u == nil {
+		respondEphemeral(s, i, "❌ 未登録です。コンテストに参加するには、先に `/register handle:<希望名>` を実行してください。")
 		return
 	}
 
@@ -238,7 +238,7 @@ func (b *Bot) handleContestRanking(s *discordgo.Session, i *discordgo.Interactio
 			timeStr = p.LastAC.Local().Format("15:04:05")
 		}
 
-		rankBuilder.WriteString(fmt.Sprintf("%s **%d位**: %s `Score: %d` (🕒 %s)\n", medal, rank, p.Username, p.Score, timeStr))
+		rankBuilder.WriteString(fmt.Sprintf("%s **%d位**: %s `Score: %d` (🕒 %s)\n", medal, rank, p.Handle, p.Score, timeStr))
 		if rank >= 30 {
 			rankBuilder.WriteString("\n... (以降省略)")
 			break

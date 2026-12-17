@@ -37,11 +37,12 @@ export interface SolvedProblem {
 
 export interface RankingEntry {
   rank: number;
-  username: string;
+  user_id: string;
+  handle: string;
   score: number;
   last_ac: string | null;
   joined_after_end?: boolean;
-  solved?: Record<string, SolvedProblem>;
+  solved: Record<string, SolvedProblem>;
 }
 
 export interface ContestRankingData {
@@ -56,9 +57,8 @@ export interface ContestRankingData {
 export type RankingMode = 'official' | 'upsolve';
 
 export interface UserSummary {
-  discord_id: string;
-  username: string;
-  display_name: string;
+  id: string;
+  handle: string;
   avatar_url: string;
   role: string;
   rating: number;
@@ -114,11 +114,10 @@ export interface AnnouncementItem {
   tag: string;
   title: string;
   body: string;
-  author_name?: string;
-  author_avatar?: string;
+  author_name: string;
+  author_avatar: string;
   published_at: string;
-  edited_at?: string | null;
-  discord_url?: string;
+  edited_at?: string;
   images?: string[];
 }
 
