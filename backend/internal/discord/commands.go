@@ -7,7 +7,39 @@ func commandDefinitions() []*discordgo.ApplicationCommand {
 		// --- 一般参加者向け ---
 		{
 			Name:        "register",
-			Description: "Discoderシステムにユーザー登録します",
+			Description: "希望ハンドルネームで Discoder にユーザー登録します（Web公開用）",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "handle",
+					Description: "Webサイトに表示するハンドルネーム（2〜20文字。Discord名とは別名を推奨）",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "change_handle",
+			Description: "Webサイトに表示されるハンドルネームを変更します",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "handle",
+					Description: "新しいハンドルネーム（2〜20文字・重複不可）",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "toggle_avatar",
+			Description: "Webサイト上でのアイコン画像の公開／非表示を切り替えます",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionBoolean,
+					Name:        "visible",
+					Description: "true でアイコンを公開（サーバー経由で保存）、false で非表示",
+					Required:    true,
+				},
+			},
 		},
 		{
 			Name:        "profile",

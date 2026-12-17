@@ -1,7 +1,9 @@
 package store
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"log"
 
@@ -26,6 +28,10 @@ func Open(dbPath string) (*Store, error) {
 		return nil, err
 	}
 	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.backfillUserPublicIdentity(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -158,6 +164,11 @@ func (s *Store) migrate() error {
 		{"contests", "contest_type", "ALTER TABLE contests ADD COLUMN contest_type TEXT NOT NULL DEFAULT 'algorithm'"},
 		{"problems", "problem_type", "ALTER TABLE problems ADD COLUMN problem_type TEXT NOT NULL DEFAULT 'algorithm'"},
 		{"problems", "score_mode", "ALTER TABLE problems ADD COLUMN score_mode TEXT NOT NULL DEFAULT 'absolute_max'"},
+		{"users", "public_id", "ALTER TABLE users ADD COLUMN public_id TEXT NOT NULL DEFAULT ''"},
+		{"users", "handle", "ALTER TABLE users ADD COLUMN handle TEXT NOT NULL DEFAULT ''"},
+		{"users", "avatar_file", "ALTER TABLE users ADD COLUMN avatar_file TEXT NOT NULL DEFAULT ''"},
+		{"users", "avatar_source_hash", "ALTER TABLE users ADD COLUMN avatar_source_hash TEXT NOT NULL DEFAULT ''"},
+		{"users", "hide_avatar", "ALTER TABLE users ADD COLUMN hide_avatar INTEGER NOT NULL DEFAULT 0"},
 	}
 
 	for _, m := range migrations {
@@ -200,6 +211,91 @@ func (s *Store) addColumnIfMissing(tableName, colName, alterSQL string) error {
 			return err
 		}
 		log.Printf("[DB] %s テーブルに %s カラムを追加しました。\n", tableName, colName)
+	}
+	return nil
+}
+
+// GeneratePublicID は Web 公開用のランダム 10 桁 hex ID を生成する。
+func GeneratePublicID() (string, error) {
+	b := make([]byte, 5)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (s *Store) generateUniquePublicID() (string, error) {
+	for i := 0; i < 10; i++ {
+		id, err := GeneratePublicID()
+		if err != nil {
+			return "", err
+		}
+		var dummy string
+		err = s.db.QueryRow("SELECT public_id FROM users WHERE public_id = ?", id).Scan(&dummy)
+		if err == sql.ErrNoRows {
+			return id, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("一意な public_id の生成に失敗しました")
+}
+
+func (s *Store) backfillUserPublicIdentity() error {
+	rows, err := s.db.Query(`SELECT discord_id, public_id, handle FROM users WHERE public_id = '' OR handle = ''`)
+	if err != nil {
+		return err
+	}
+
+	type pendingUser struct {
+		discordID string
+		publicID  string
+		handle    string
+	}
+	var targets []pendingUser
+	for rows.Next() {
+		var u pendingUser
+		if err := rows.Scan(&u.discordID, &u.publicID, &u.handle); err != nil {
+			rows.Close()
+			return err
+		}
+		targets = append(targets, u)
+	}
+	rows.Close()
+
+	for _, u := range targets {
+		pid := u.publicID
+		if pid == "" {
+			pid, err = s.generateUniquePublicID()
+			if err != nil {
+				return err
+			}
+		}
+		handle := u.handle
+		if handle == "" {
+			handle = "player_" + pid[:6]
+		}
+		if _, err := s.db.Exec(
+			`UPDATE users SET public_id = ?, handle = ?, username = ? WHERE discord_id = ?`,
+			pid, handle, handle, u.discordID,
+		); err != nil {
+			return fmt.Errorf("既存ユーザーの public_id / handle 移行失敗 (%s): %w", u.discordID, err)
+		}
+	}
+
+	indexSQLs := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_public_id ON users (public_id) WHERE public_id != ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle_lower ON users (LOWER(handle)) WHERE handle != ''`,
+	}
+	for _, q := range indexSQLs {
+		if _, err := s.db.Exec(q); err != nil {
+			return err
+		}
+	}
+
+	if len(targets) > 0 {
+		log.Printf("[DB] 既存ユーザー %d 名へ public_id と仮ハンドルネームを割り当てました。\n", len(targets))
 	}
 	return nil
 }

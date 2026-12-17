@@ -9,10 +9,13 @@ const isInvalidPublicResponse = (res: Response): boolean => {
   return !res.ok || contentType.includes('text/html');
 };
 
-export const buildPublicUrl = (path: string, cacheBust = false): string => {
-  const url = `${import.meta.env.BASE_URL}${path}`;
-  return cacheBust ? `${url}?t=${Date.now()}` : url;
-};
+export function resolvePublicAssetUrl(path?: string | null): string {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}${path.replace(/^\/+/, '')}`;
+}
 
 export interface FetchPublicOptions {
   cacheBust?: boolean;

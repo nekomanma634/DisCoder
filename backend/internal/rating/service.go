@@ -10,31 +10,51 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"discoder/internal/config"
 	"discoder/internal/model"
 	"discoder/internal/store"
 )
 
-// Service はレーティング計算と Discord プロフィール同期を担当する。
+// Service はレーティング計算とアバター画像のローカルミラー同期を担当する。
 type Service struct {
 	store *store.Store
+	cfg   *config.Config
 }
 
-func NewService(st *store.Store) *Service {
-	return &Service{store: st}
+func NewService(st *store.Store, cfg *config.Config) *Service {
+	return &Service{store: st, cfg: cfg}
 }
 
-// DiscordDisplayName は GlobalName があればそれを、無ければ Username を返す。
-func DiscordDisplayName(u *discordgo.User) string {
-	if u == nil {
-		return ""
+// SyncSingleUserAvatar は指定ユーザーのアバター画像を Discord から取得してローカルへ洗浄保存する。
+func (svc *Service) SyncSingleUserAvatar(du *discordgo.User) error {
+	if du == nil {
+		return nil
 	}
-	if u.GlobalName != "" {
-		return u.GlobalName
+	u, err := svc.store.GetUserByDiscordID(du.ID)
+	if err != nil || u == nil {
+		return err
 	}
-	return u.Username
+
+	newHash, newFile, err := MirrorUserAvatar(
+		svc.cfg.FrontendPublicDir,
+		u.PublicID,
+		u.DiscordID,
+		du.Avatar,
+		u.HideAvatar,
+		u.AvatarSourceHash,
+		u.AvatarFile,
+	)
+	if err != nil {
+		return err
+	}
+	if newHash == u.AvatarSourceHash && newFile == u.AvatarFile {
+		return nil
+	}
+	return svc.store.UpdateUserAvatar(u.DiscordID, newHash, newFile)
 }
 
-// SyncAllUserProfilesFromDiscord は Discord API から全登録ユーザーの最新プロフィールを DB へ同期する。
+// SyncAllUserProfilesFromDiscord は全登録ユーザーのアバター画像をローカルへミラー同期する。
+// ユーザーが設定した希望ハンドルネームは変更しない。
 func (svc *Service) SyncAllUserProfilesFromDiscord(s *discordgo.Session) error {
 	if s == nil {
 		return nil
@@ -48,19 +68,34 @@ func (svc *Service) SyncAllUserProfilesFromDiscord(s *discordgo.Session) error {
 	for _, u := range users {
 		du, err := s.User(u.DiscordID)
 		if err != nil {
-			log.Printf("[WARN] [PROFILE] Discordユーザー %s (%s) の取得に失敗: %v\n", u.Username, u.DiscordID, err)
+			log.Printf("[WARN] [AVATAR] Discordユーザー取得失敗 (public_id=%s): %v\n", u.PublicID, err)
 			continue
 		}
-		displayName := DiscordDisplayName(du)
-		avatarURL := du.AvatarURL("256")
-		if err := svc.store.UpdateUserDiscordProfile(u.DiscordID, du.Username, displayName, avatarURL); err != nil {
-			log.Printf("[WARN] [PROFILE] DB更新失敗 (%s): %v\n", u.DiscordID, err)
+
+		newHash, newFile, err := MirrorUserAvatar(
+			svc.cfg.FrontendPublicDir,
+			u.PublicID,
+			u.DiscordID,
+			du.Avatar,
+			u.HideAvatar,
+			u.AvatarSourceHash,
+			u.AvatarFile,
+		)
+		if err != nil {
+			log.Printf("[WARN] [AVATAR] アバターミラーリング失敗 (public_id=%s): %v\n", u.PublicID, err)
 			continue
 		}
-		updated++
+
+		if newHash != u.AvatarSourceHash || newFile != u.AvatarFile {
+			if err := svc.store.UpdateUserAvatar(u.DiscordID, newHash, newFile); err != nil {
+				log.Printf("[WARN] [AVATAR] DB更新失敗 (public_id=%s): %v\n", u.PublicID, err)
+				continue
+			}
+			updated++
+		}
 	}
 
-	log.Printf("[INFO] [PROFILE] Discordプロフィール同期完了 (%d/%d名)\n", updated, len(users))
+	log.Printf("[INFO] [AVATAR] ローカルアバター同期完了 (更新: %d/%d名)\n", updated, len(users))
 	return nil
 }
 

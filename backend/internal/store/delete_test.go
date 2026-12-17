@@ -24,7 +24,7 @@ func TestDeleteContest(t *testing.T) {
 	st := openTestStore(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
-	if err := st.RegisterUser("u1", "alice", "user"); err != nil {
+	if _, err := st.RegisterUser("u1", "alice", "user"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RegisterContest("dbc001", "DBC 001", now, now.Add(2*time.Hour)); err != nil {
@@ -109,7 +109,7 @@ func TestRemoveProblemFromContest(t *testing.T) {
 	st := openTestStore(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
-	_ = st.RegisterUser("u1", "alice", "user")
+	_, err := st.RegisterUser("u1", "alice", "user")
 	_ = st.RegisterContest("dbc001", "DBC 001", now, now.Add(2*time.Hour))
 	_ = st.RegisterProblem("p1", "Task 1", "u1", 100)
 	_ = st.RegisterProblem("p2", "Task 2", "u1", 300)

@@ -77,9 +77,9 @@ func TestApplyContestToStates(t *testing.T) {
 
 	contest := model.ContestBasicInfo{ID: "dbc001", Title: "DBC001", EndTime: endTime}
 	participants := []model.ContestParticipant{
-		{UserID: "u1", Username: "alice", Score: 300, LastAC: &t1},
-		{UserID: "u2", Username: "bob", Score: 100, LastAC: &t2},
-		{UserID: "u3", Username: "charlie", Score: 0, LastAC: nil},
+		{UserID: "u1", Handle: "alice", Score: 300, LastAC: &t1},
+		{UserID: "u2", Handle: "bob", Score: 100, LastAC: &t2},
+		{UserID: "u3", Handle: "charlie", Score: 0, LastAC: nil},
 	}
 	acMap := map[string]map[string]model.ContestACRecord{
 		"u1": {

@@ -63,7 +63,7 @@ func main() {
 	judgeEngine.Start(dg)
 	defer judgeEngine.Stop()
 
-	ratingSvc := rating.NewService(st)
+	ratingSvc := rating.NewService(st, cfg)
 	exp := exporter.New(st, cfg)
 	bot := discord.NewBot(cfg, st, judgeEngine, ratingSvc, exp)
 

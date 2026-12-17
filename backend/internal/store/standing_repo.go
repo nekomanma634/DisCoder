@@ -30,7 +30,8 @@ func (s *Store) GetContestRanking(contestID string, includeUpsolve bool) ([]mode
 		query = `
 			SELECT
 				cp.user_id,
-				u.username,
+				u.public_id,
+				CASE WHEN u.handle != '' THEN u.handle ELSE 'player' END,
 				cp.score,
 				cp.joined_at,
 				MAX(ar.ac_time) as last_ac,
@@ -42,7 +43,7 @@ func (s *Store) GetContestRanking(contestID string, includeUpsolve bool) ([]mode
 				AND cp.user_id = ar.user_id
 				AND ar.is_upsolve = 0
 			WHERE cp.contest_id = ? AND cp.joined_after_end = 0
-			GROUP BY cp.user_id, u.username, cp.score, cp.joined_at, cp.joined_after_end
+			GROUP BY cp.user_id, u.public_id, u.handle, cp.score, cp.joined_at, cp.joined_after_end
 			ORDER BY
 				cp.score DESC,
 				CASE WHEN MAX(ar.ac_time) IS NULL THEN 1 ELSE 0 END ASC,
@@ -53,7 +54,8 @@ func (s *Store) GetContestRanking(contestID string, includeUpsolve bool) ([]mode
 		query = `
 			SELECT
 				cp.user_id,
-				u.username,
+				u.public_id,
+				CASE WHEN u.handle != '' THEN u.handle ELSE 'player' END,
 				(cp.score + cp.upsolve_score) as total_score,
 				cp.joined_at,
 				MAX(ar.ac_time) as last_ac,
@@ -64,7 +66,7 @@ func (s *Store) GetContestRanking(contestID string, includeUpsolve bool) ([]mode
 				ON cp.contest_id = ar.contest_id
 				AND cp.user_id = ar.user_id
 			WHERE cp.contest_id = ?
-			GROUP BY cp.user_id, u.username, cp.score, cp.upsolve_score, cp.joined_at, cp.joined_after_end
+			GROUP BY cp.user_id, u.public_id, u.handle, cp.score, cp.upsolve_score, cp.joined_at, cp.joined_after_end
 			ORDER BY
 				(cp.score + cp.upsolve_score) DESC,
 				CASE WHEN MAX(ar.ac_time) IS NULL THEN 1 ELSE 0 END ASC,
@@ -85,7 +87,7 @@ func (s *Store) GetContestRanking(contestID string, includeUpsolve bool) ([]mode
 		var lastACStr *string
 		var joinedAfterEndInt int
 
-		if err := rows.Scan(&p.UserID, &p.Username, &p.Score, &p.JoinedAt, &lastACStr, &joinedAfterEndInt); err != nil {
+		if err := rows.Scan(&p.UserID, &p.PublicID, &p.Handle, &p.Score, &p.JoinedAt, &lastACStr, &joinedAfterEndInt); err != nil {
 			return nil, err
 		}
 		p.JoinedAfterEnd = joinedAfterEndInt == 1
@@ -237,7 +239,7 @@ func (s *Store) RecordHeuristicSubmission(
 
 func (s *Store) computeHeuristicStandings(contestID string, includeUpsolve bool) (*heuristicAggregated, error) {
 	pQuery := `
-		SELECT cp.user_id, u.username, cp.joined_at, cp.joined_after_end
+		SELECT cp.user_id, u.public_id, CASE WHEN u.handle != '' THEN u.handle ELSE 'player' END, cp.joined_at, cp.joined_after_end
 		FROM contest_participants cp
 		JOIN users u ON cp.user_id = u.discord_id
 		WHERE cp.contest_id = ?
@@ -256,7 +258,7 @@ func (s *Store) computeHeuristicStandings(contestID string, includeUpsolve bool)
 	for pRows.Next() {
 		var p model.ContestParticipant
 		var joinedAfterInt int
-		if err := pRows.Scan(&p.UserID, &p.Username, &p.JoinedAt, &joinedAfterInt); err != nil {
+		if err := pRows.Scan(&p.UserID, &p.PublicID, &p.Handle, &p.JoinedAt, &joinedAfterInt); err != nil {
 			return nil, err
 		}
 		p.JoinedAfterEnd = joinedAfterInt == 1

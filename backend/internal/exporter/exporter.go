@@ -71,19 +71,28 @@ func (e *Exporter) ExportUsers() error {
 
 	nowStr := time.Now().Local().Format(time.RFC3339)
 	summaries := make([]model.WebUserSummary, 0, len(users))
+	validUserFiles := map[string]bool{"index.json": true}
+	validAvatarFiles := make(map[string]bool)
 
 	for _, u := range users {
-		displayName := u.DisplayName
-		if displayName == "" {
-			displayName = u.Username
+		if u.PublicID == "" {
+			continue
 		}
-		tier := rating.GetColorTier(u.Rating, u.RatedMatches)
+		handle := u.Handle
+		if handle == "" {
+			handle = "player_" + u.PublicID[:min(6, len(u.PublicID))]
+		}
+		avatarURL := ""
+		if !u.HideAvatar && u.AvatarFile != "" {
+			avatarURL = u.AvatarFile
+			validAvatarFiles[u.PublicID+".png"] = true
+		}
 
+		tier := rating.GetColorTier(u.Rating, u.RatedMatches)
 		summary := model.WebUserSummary{
-			DiscordID:    u.DiscordID,
-			Username:     u.Username,
-			DisplayName:  displayName,
-			AvatarURL:    u.AvatarURL,
+			ID:           u.PublicID,
+			Handle:       handle,
+			AvatarURL:    avatarURL,
 			Role:         u.Role,
 			Rating:       u.Rating,
 			MaxRating:    u.MaxRating,
@@ -97,7 +106,7 @@ func (e *Exporter) ExportUsers() error {
 
 		historyRecords, err := e.store.GetUserRatingHistory(u.DiscordID)
 		if err != nil {
-			log.Printf("[WARN] [EXPORT] ユーザー %s のレート履歴取得に失敗: %v\n", u.Username, err)
+			log.Printf("[WARN] [EXPORT] ユーザー %s のレート履歴取得に失敗: %v\n", u.PublicID, err)
 			historyRecords = nil
 		}
 
@@ -122,9 +131,10 @@ func (e *Exporter) ExportUsers() error {
 			UpdatedAt:      nowStr,
 			History:        historyItems,
 		}
-		userFilePath := filepath.Join(usersDir, u.DiscordID+".json")
-		if err := fsutil.WriteJSONAtomic(userFilePath, detail); err != nil {
-			log.Printf("[ERROR] [EXPORT] ユーザーJSON出力失敗 (%s): %v\n", u.DiscordID, err)
+		fileName := u.PublicID + ".json"
+		validUserFiles[fileName] = true
+		if err := fsutil.WriteJSONAtomic(filepath.Join(usersDir, fileName), detail); err != nil {
+			log.Printf("[ERROR] [EXPORT] ユーザーJSON出力失敗 (%s): %v\n", u.PublicID, err)
 		}
 	}
 
@@ -136,6 +146,25 @@ func (e *Exporter) ExportUsers() error {
 		return err
 	}
 
-	log.Printf("[INFO] [EXPORT] ユーザープロフィール・レーティング %d名分をフロントエンドへ出力しました。\n", len(summaries))
+	// 旧 {discord_id}.json や不要ファイルを掃除する
+	if entries, err := os.ReadDir(usersDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && !validUserFiles[entry.Name()] {
+				_ = os.Remove(filepath.Join(usersDir, entry.Name()))
+			}
+		}
+	}
+
+	// 非表示・未登録となった孤立アバター PNG を掃除する
+	avatarsDir := filepath.Join(e.cfg.FrontendPublicDir, "avatars")
+	if entries, err := os.ReadDir(avatarsDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && !validAvatarFiles[entry.Name()] {
+				_ = os.Remove(filepath.Join(avatarsDir, entry.Name()))
+			}
+		}
+	}
+
+	log.Printf("[INFO] [EXPORT] ユーザー公開データ %d名分をフロントエンドへ出力しました。\n", len(summaries))
 	return nil
 }
