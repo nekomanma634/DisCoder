@@ -37,8 +37,10 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 	}
 
 	startStr, endStr := "", ""
+	var startTime time.Time
 	isBeforeStart := false
 	if st, et, err := e.store.GetContestTimes(contestID); err == nil {
+		startTime = st
 		startStr = st.Format(time.RFC3339)
 		endStr = et.Format(time.RFC3339)
 		isBeforeStart = time.Now().Before(st)
@@ -119,8 +121,10 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 	}
 
 	if isBeforeStart {
-		log.Printf("[INFO] [SYSTEM] コンテスト %s は開始前のため、概要のみWeb用にエクスポートしました（問題は開始後に自動公開）。\n", contestID)
+		e.ScheduleContestUnlock(contestID, startTime)
+		log.Printf("[INFO] [SYSTEM] コンテスト %s は開始前のため、概要のみWeb用にエクスポートしました（%s に自動公開）。\n", contestID, startTime.Local().Format(time.RFC3339))
 	} else {
+		e.CancelContestUnlock(contestID)
 		log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
 	}
 	return len(problemsMeta), nil
@@ -393,6 +397,7 @@ func (e *Exporter) RebuildContestsIndex() error {
 
 // RemoveContestFromWeb は Web 公開済みのコンテストディレクトリを削除し、index.json を再生成する。
 func (e *Exporter) RemoveContestFromWeb(contestID string) error {
+	e.CancelContestUnlock(contestID)
 	webContestDir := filepath.Join(e.cfg.FrontendPublicDir, "contests", contestID)
 	if err := os.RemoveAll(webContestDir); err != nil {
 		return err
@@ -414,20 +419,79 @@ func (e *Exporter) RemoveContestProblemFromWeb(contestID, problemID string) erro
 	return err
 }
 
-// PublishStartedContests は Web 公開済みのコンテストのうち、開始時刻を過ぎたのに
-// 問題が未出力（meta.json の problems が空）のものを検知して再エクスポートする。
-func (e *Exporter) PublishStartedContests() (int, error) {
+// ScheduleContestUnlock は指定コンテストの開始時刻に1回だけ問題を公開するタイマーをセットする。
+// 既に同一コンテストのタイマーがあれば上書きする。
+func (e *Exporter) ScheduleContestUnlock(contestID string, startTime time.Time) {
+	e.unlockMu.Lock()
+	defer e.unlockMu.Unlock()
+
+	if e.unlockTimers == nil {
+		e.unlockTimers = make(map[string]*time.Timer)
+	}
+	if old, ok := e.unlockTimers[contestID]; ok {
+		old.Stop()
+		delete(e.unlockTimers, contestID)
+	}
+
+	// 時計の微小なズレで ExportContest が「まだ開始前」と判定しないよう +1秒 余裕を持たせる
+	delay := time.Until(startTime) + time.Second
+	if delay < 0 {
+		delay = 0
+	}
+
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		e.unlockMu.Lock()
+		if cur, ok := e.unlockTimers[contestID]; ok && cur == timer {
+			delete(e.unlockTimers, contestID)
+		}
+		e.unlockMu.Unlock()
+
+		if _, err := e.ExportContest(contestID); err != nil {
+			log.Printf("[ERROR] [EXPORT] コンテスト %s の自動問題公開に失敗: %v\n", contestID, err)
+			return
+		}
+		log.Printf("[INFO] [EXPORT] タイマー発火によりコンテスト %s の問題を公開しました。\n", contestID)
+	})
+	e.unlockTimers[contestID] = timer
+	log.Printf("[INFO] [EXPORT] コンテスト %s の問題公開タイマーをセットしました (発火予定: %s)\n", contestID, startTime.Local().Format(time.RFC3339))
+}
+
+// CancelContestUnlock は指定コンテストの未発火タイマーを解除する。
+func (e *Exporter) CancelContestUnlock(contestID string) {
+	e.unlockMu.Lock()
+	defer e.unlockMu.Unlock()
+
+	if old, ok := e.unlockTimers[contestID]; ok {
+		old.Stop()
+		delete(e.unlockTimers, contestID)
+	}
+}
+
+// StopAllUnlockTimers は Bot 終了時にすべての未発火タイマーを停止する。
+func (e *Exporter) StopAllUnlockTimers() {
+	e.unlockMu.Lock()
+	defer e.unlockMu.Unlock()
+
+	for id, t := range e.unlockTimers {
+		t.Stop()
+		delete(e.unlockTimers, id)
+	}
+}
+
+// InitContestUnlockTimers は起動時に公開済みコンテストを走査し、
+// 開始前のものへタイマーを再登録する。停止中に開始時刻を過ぎていたものは即時公開する。
+func (e *Exporter) InitContestUnlockTimers() error {
 	webContestsRoot := filepath.Join(e.cfg.FrontendPublicDir, "contests")
 	entries, err := os.ReadDir(webContestsRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil
+			return nil
 		}
-		return 0, err
+		return err
 	}
 
 	now := time.Now()
-	published := 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -448,22 +512,22 @@ func (e *Exporter) PublishStartedContests() (int, error) {
 		}
 
 		startTime, err := time.Parse(time.RFC3339, meta.StartTime)
-		if err != nil || now.Before(startTime) {
+		if err != nil {
 			continue
 		}
 
+		if now.Before(startTime) {
+			e.ScheduleContestUnlock(contestID, startTime)
+			continue
+		}
+
+		// Bot 停止中に開始時刻を過ぎていた場合は起動時に即時公開
 		srcProblemsDir := filepath.Join("contests", contestID, "problems")
-		srcEntries, err := os.ReadDir(srcProblemsDir)
-		if err != nil || len(srcEntries) == 0 {
-			continue
+		if srcEntries, err := os.ReadDir(srcProblemsDir); err == nil && len(srcEntries) > 0 {
+			if _, err := e.ExportContest(contestID); err != nil {
+				log.Printf("[ERROR] [EXPORT] 開始済みコンテスト %s の問題公開に失敗: %v\n", contestID, err)
+			}
 		}
-
-		if _, err := e.ExportContest(contestID); err != nil {
-			log.Printf("[ERROR] [EXPORT] 開始済みコンテスト %s の問題自動公開に失敗: %v\n", contestID, err)
-			continue
-		}
-		log.Printf("[INFO] [EXPORT] コンテスト %s が開始時刻に達したため問題を公開しました。\n", contestID)
-		published++
 	}
-	return published, nil
+	return nil
 }
