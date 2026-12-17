@@ -104,7 +104,7 @@ export default function ContestRanking() {
   const filteredRankings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return activeList;
-    return activeList.filter((entry) => entry.username.toLowerCase().includes(q));
+    return activeList.filter((entry) => entry.handle.toLowerCase().includes(q));
   }, [activeList, searchQuery]);
 
   const handleContestChange = (newId: string) => {

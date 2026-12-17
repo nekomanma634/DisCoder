@@ -61,7 +61,7 @@ export default function UserProfile() {
           /
         </Typography>
         <Typography variant="caption" sx={{ color: COLORS.textSecondary, fontFamily: 'monospace' }}>
-          {user.username}
+          {user.handle}
         </Typography>
       </Box>
 

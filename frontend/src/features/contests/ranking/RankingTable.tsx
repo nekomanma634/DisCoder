@@ -99,7 +99,7 @@ export default function RankingTable({
 
         <TableBody>
           {rankings.map((entry) => (
-            <TableRow key={`${mode}-${entry.rank}-${entry.username}`} hover>
+            <TableRow key={`${mode}-${entry.rank}-${entry.user_id || entry.handle}`} hover>
               <TableCell align="center" sx={{ fontFamily: 'monospace', fontWeight: 700, py: 1.1 }}>
                 {entry.rank}
               </TableCell>
@@ -110,7 +110,7 @@ export default function RankingTable({
                     variant="body2"
                     sx={{ fontWeight: entry.rank <= 3 ? 700 : 500, color: COLORS.textPrimary }}
                   >
-                    {entry.username}
+                    {entry.handle}
                   </Typography>
                   {mode === 'upsolve' && entry.joined_after_end && (
                     <Box

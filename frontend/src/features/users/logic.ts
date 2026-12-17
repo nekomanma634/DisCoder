@@ -48,7 +48,7 @@ export function buildRankedUsers(
     if (diff !== 0) return diff;
     if (b.rating !== a.rating) return b.rating - a.rating;
     if (b.total_ac !== a.total_ac) return b.total_ac - a.total_ac;
-    return a.display_name.localeCompare(b.display_name);
+    return a.handle.localeCompare(b.handle);
   });
 
   // 同スコアは同順位として番号付け
@@ -72,9 +72,8 @@ export function buildRankedUsers(
     if (!showUnrated && user.rated_matches === 0) return false;
     if (!q) return true;
     return (
-      user.display_name.toLowerCase().includes(q) ||
-      user.username.toLowerCase().includes(q) ||
-      user.discord_id.includes(q)
+      user.handle.toLowerCase().includes(q) ||
+      user.id.toLowerCase().includes(q)
     );
   });
 }
