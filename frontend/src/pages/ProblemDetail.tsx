@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Alert,
@@ -21,44 +21,60 @@ import { ROUTES } from '../constants/routes';
 import { useAsyncData } from '../hooks/useAsyncData';
 
 interface ProblemPageData extends ProblemDetailBundle {
-  isBeforeStart: boolean;
+  startMs: number;
 }
 
 const INITIAL_PROBLEM: ProblemPageData = {
   content: '',
   config: null,
-  isBeforeStart: false,
+  startMs: NaN,
 };
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export default function ProblemDetail() {
   const { contestId, taskId } = useParams();
   const safeContestId = contestId ?? '';
   const safeTaskId = taskId ?? '';
   const [tabIndex, setTabIndex] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const [reloadKey, setReloadKey] = useState(0);
 
   const { data, loading } = useAsyncData(
     async (signal): Promise<ProblemPageData> => {
       const contestDetail = await discoderApi.getContestDetail(safeContestId, signal);
       const startTime = contestDetail.meta?.start_time;
       const startMs = startTime ? new Date(startTime).getTime() : NaN;
-      const isBeforeStart = !Number.isNaN(startMs) && Date.now() < startMs;
 
-      if (isBeforeStart) {
-        return { content: '', config: null, isBeforeStart: true };
+      if (!Number.isNaN(startMs) && Date.now() < startMs) {
+        return { content: '', config: null, startMs };
       }
 
       const problem = await discoderApi.getProblemDetail(safeContestId, safeTaskId, signal);
-      return { ...problem, isBeforeStart: false };
+      return { ...problem, startMs };
     },
-    [safeContestId, safeTaskId],
+    [safeContestId, safeTaskId, reloadKey],
     { initialData: INITIAL_PROBLEM, enabled: Boolean(contestId && taskId) }
   );
+
+  const { content, config, startMs } = data;
+  const isBeforeStart = !Number.isNaN(startMs) && now < startMs;
+
+  useEffect(() => {
+    if (!isBeforeStart) return;
+    const delay = Math.min(Math.max(startMs - Date.now(), 0) + 100, MAX_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= startMs) {
+        setReloadKey((k) => k + 1);
+      }
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [isBeforeStart, startMs, now]);
 
   if (loading) {
     return <LoadingSpinner mt={10} />;
   }
-
-  const { content, config, isBeforeStart } = data;
 
   if (isBeforeStart) {
     return (
@@ -69,7 +85,7 @@ export default function ProblemDetail() {
           </Button>
         </Box>
         <Alert severity="warning">
-          このコンテストはまだ開始されていないため、問題文を閲覧できません。開始時刻になってから再度アクセスしてください。
+          このコンテストはまだ開始されていないため、問題文を閲覧できません。開始時刻になると自動的に表示されます。
         </Alert>
       </Container>
     );
@@ -107,13 +123,7 @@ export default function ProblemDetail() {
               <Divider />
             </Box>
 
-            {content.trim() === '' ? (
-              <Alert severity="info" sx={{ mt: 2 }}>
-                問題文がまだ公開されていません。コンテスト開始直後の場合は、数十秒待ってからページを再読み込みしてください。
-              </Alert>
-            ) : (
-              <MarkdownRenderer content={content} />
-            )}
+            <MarkdownRenderer content={content} />
 
             <Box sx={{ mt: 4, display: 'flex', justifyContent: 'center' }}>
               <Button variant="contained" color="secondary" size="large" onClick={() => setTabIndex(1)}>
