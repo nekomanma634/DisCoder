@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Alert,
@@ -24,10 +25,12 @@ import { COLORS } from '../constants/tokens';
 import { useAsyncData } from '../hooks/useAsyncData';
 
 const INITIAL_DETAIL: ContestDetailBundle = { content: '', meta: null };
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export default function ContestDetail() {
   const { contestId } = useParams();
   const safeContestId = contestId ?? '';
+  const [now, setNow] = useState(() => Date.now());
 
   const { data, loading } = useAsyncData(
     (signal) => discoderApi.getContestDetail(safeContestId, signal),
@@ -35,14 +38,22 @@ export default function ContestDetail() {
     { initialData: INITIAL_DETAIL, enabled: Boolean(contestId) }
   );
 
+  const { content, meta } = data;
+  const startMs = meta?.start_time ? new Date(meta.start_time).getTime() : NaN;
+  const isBeforeStart = !Number.isNaN(startMs) && now < startMs;
+
+  useEffect(() => {
+    if (!isBeforeStart) return;
+    const delay = Math.min(Math.max(startMs - Date.now(), 0) + 100, MAX_TIMEOUT_MS);
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [isBeforeStart, startMs, now]);
+
   if (loading) {
     return <LoadingSpinner mt={10} />;
   }
 
-  const { content, meta } = data;
   const problems = meta?.problems ?? [];
-  const startMs = meta?.start_time ? new Date(meta.start_time).getTime() : NaN;
-  const isBeforeStart = !Number.isNaN(startMs) && Date.now() < startMs;
 
   return (
     <Container maxWidth="lg">
@@ -89,12 +100,12 @@ export default function ContestDetail() {
 
           {isBeforeStart ? (
             <Alert severity="info">
-              コンテスト開始前のため、問題はまだ公開されていません。開始時刻になると閲覧できるようになります。
+              コンテスト開始前のため、問題はまだ公開されていません。開始時刻になると自動的に表示されます。
             </Alert>
           ) : !meta || problems.length === 0 ? (
-            <Alert severity="info">
-              問題データがまだ公開されていません。コンテスト開始直後の場合は、数十秒待ってからページを再読み込みしてください。
-            </Alert>
+            <Typography variant="body2" color="text.secondary">
+              このコンテストにはまだ問題が登録されていません。
+            </Typography>
           ) : (
             <TableContainer component={Paper} variant="outlined">
               <Table>

@@ -13,7 +13,6 @@ import (
 )
 
 // ExportContest は指定コンテストの問題・メタデータ・index.json・初回ランキングを Web 公開用へ出力する。
-// ExportContest は指定コンテストの問題・メタデータ・index.json・初回ランキングを Web 公開用へ出力する。
 func (e *Exporter) ExportContest(contestID string) (int, error) {
 	srcContestDir := filepath.Join("contests", contestID)
 	if _, err := os.Stat(srcContestDir); os.IsNotExist(err) {
@@ -37,23 +36,17 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 	}
 
 	startStr, endStr := "", ""
-	var startTime time.Time
-	isBeforeStart := false
 	if st, et, err := e.store.GetContestTimes(contestID); err == nil {
-		startTime = st
 		startStr = st.Format(time.RFC3339)
 		endStr = et.Format(time.RFC3339)
-		isBeforeStart = time.Now().Before(st)
 	}
 
-	// 2. problems フォルダの走査とコピー (開始前は出力せず、既存の公開問題も削除する)
+	// 2. problems フォルダの走査とコピー (in/out はコピーしない)
 	srcProblemsDir := filepath.Join(srcContestDir, "problems")
 	dstProblemsDir := filepath.Join(dstContestDir, "problems")
 	problemsMeta := make([]model.WebProblemMeta, 0)
 
-	if isBeforeStart {
-		_ = os.RemoveAll(dstProblemsDir)
-	} else if pEntries, err := os.ReadDir(srcProblemsDir); err == nil {
+	if pEntries, err := os.ReadDir(srcProblemsDir); err == nil {
 		for _, pEntry := range pEntries {
 			if !pEntry.IsDir() {
 				continue
@@ -120,13 +113,7 @@ func (e *Exporter) ExportContest(contestID string) (int, error) {
 		log.Printf("[WARN] [EXPORT] 初回ランキング出力に失敗 (%s): %v\n", contestID, err)
 	}
 
-	if isBeforeStart {
-		e.ScheduleContestUnlock(contestID, startTime)
-		log.Printf("[INFO] [SYSTEM] コンテスト %s は開始前のため、概要のみWeb用にエクスポートしました（%s に自動公開）。\n", contestID, startTime.Local().Format(time.RFC3339))
-	} else {
-		e.CancelContestUnlock(contestID)
-		log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
-	}
+	log.Printf("[INFO] [SYSTEM] コンテスト %s (問題数: %d) とメタJSONをWeb用にエクスポートしました。\n", contestID, len(problemsMeta))
 	return len(problemsMeta), nil
 }
 
@@ -397,7 +384,6 @@ func (e *Exporter) RebuildContestsIndex() error {
 
 // RemoveContestFromWeb は Web 公開済みのコンテストディレクトリを削除し、index.json を再生成する。
 func (e *Exporter) RemoveContestFromWeb(contestID string) error {
-	e.CancelContestUnlock(contestID)
 	webContestDir := filepath.Join(e.cfg.FrontendPublicDir, "contests", contestID)
 	if err := os.RemoveAll(webContestDir); err != nil {
 		return err
@@ -417,117 +403,4 @@ func (e *Exporter) RemoveContestProblemFromWeb(contestID, problemID string) erro
 	}
 	_, err := e.ExportContest(contestID)
 	return err
-}
-
-// ScheduleContestUnlock は指定コンテストの開始時刻に1回だけ問題を公開するタイマーをセットする。
-// 既に同一コンテストのタイマーがあれば上書きする。
-func (e *Exporter) ScheduleContestUnlock(contestID string, startTime time.Time) {
-	e.unlockMu.Lock()
-	defer e.unlockMu.Unlock()
-
-	if e.unlockTimers == nil {
-		e.unlockTimers = make(map[string]*time.Timer)
-	}
-	if old, ok := e.unlockTimers[contestID]; ok {
-		old.Stop()
-		delete(e.unlockTimers, contestID)
-	}
-
-	// 時計の微小なズレで ExportContest が「まだ開始前」と判定しないよう +1秒 余裕を持たせる
-	delay := time.Until(startTime) + time.Second
-	if delay < 0 {
-		delay = 0
-	}
-
-	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
-		e.unlockMu.Lock()
-		if cur, ok := e.unlockTimers[contestID]; ok && cur == timer {
-			delete(e.unlockTimers, contestID)
-		}
-		e.unlockMu.Unlock()
-
-		if _, err := e.ExportContest(contestID); err != nil {
-			log.Printf("[ERROR] [EXPORT] コンテスト %s の自動問題公開に失敗: %v\n", contestID, err)
-			return
-		}
-		log.Printf("[INFO] [EXPORT] タイマー発火によりコンテスト %s の問題を公開しました。\n", contestID)
-	})
-	e.unlockTimers[contestID] = timer
-	log.Printf("[INFO] [EXPORT] コンテスト %s の問題公開タイマーをセットしました (発火予定: %s)\n", contestID, startTime.Local().Format(time.RFC3339))
-}
-
-// CancelContestUnlock は指定コンテストの未発火タイマーを解除する。
-func (e *Exporter) CancelContestUnlock(contestID string) {
-	e.unlockMu.Lock()
-	defer e.unlockMu.Unlock()
-
-	if old, ok := e.unlockTimers[contestID]; ok {
-		old.Stop()
-		delete(e.unlockTimers, contestID)
-	}
-}
-
-// StopAllUnlockTimers は Bot 終了時にすべての未発火タイマーを停止する。
-func (e *Exporter) StopAllUnlockTimers() {
-	e.unlockMu.Lock()
-	defer e.unlockMu.Unlock()
-
-	for id, t := range e.unlockTimers {
-		t.Stop()
-		delete(e.unlockTimers, id)
-	}
-}
-
-// InitContestUnlockTimers は起動時に公開済みコンテストを走査し、
-// 開始前のものへタイマーを再登録する。停止中に開始時刻を過ぎていたものは即時公開する。
-func (e *Exporter) InitContestUnlockTimers() error {
-	webContestsRoot := filepath.Join(e.cfg.FrontendPublicDir, "contests")
-	entries, err := os.ReadDir(webContestsRoot)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-
-	now := time.Now()
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		contestID := entry.Name()
-		metaPath := filepath.Join(webContestsRoot, contestID, "meta.json")
-		raw, err := os.ReadFile(metaPath)
-		if err != nil {
-			continue
-		}
-
-		var meta model.WebContestMeta
-		if err := json.Unmarshal(raw, &meta); err != nil {
-			continue
-		}
-		if len(meta.Problems) > 0 {
-			continue
-		}
-
-		startTime, err := time.Parse(time.RFC3339, meta.StartTime)
-		if err != nil {
-			continue
-		}
-
-		if now.Before(startTime) {
-			e.ScheduleContestUnlock(contestID, startTime)
-			continue
-		}
-
-		// Bot 停止中に開始時刻を過ぎていた場合は起動時に即時公開
-		srcProblemsDir := filepath.Join("contests", contestID, "problems")
-		if srcEntries, err := os.ReadDir(srcProblemsDir); err == nil && len(srcEntries) > 0 {
-			if _, err := e.ExportContest(contestID); err != nil {
-				log.Printf("[ERROR] [EXPORT] 開始済みコンテスト %s の問題公開に失敗: %v\n", contestID, err)
-			}
-		}
-	}
-	return nil
 }
