@@ -146,8 +146,5 @@ func (e *Engine) execCaseInSandbox(
 }
 
 func effectiveCaseTimeUs(m model.RunnerMetrics) int64 {
-	if m.CpuUs > m.WallUs {
-		return m.CpuUs
-	}
 	return m.WallUs
 }

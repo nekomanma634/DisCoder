@@ -1,6 +1,6 @@
 package judge
 
-const runnerVersion = "v1"
+const runnerVersion = "v3"
 
 const runnerSourceC = `
 #define _GNU_SOURCE
@@ -25,6 +25,24 @@ static void sigchld_handler(int sig) {
 static long long diff_us(struct timespec start, struct timespec end) {
     return (long long)(end.tv_sec - start.tv_sec) * 1000000LL +
            (long long)(end.tv_nsec - start.tv_nsec) / 1000LL;
+}
+
+static long read_proc_rss_kb(pid_t pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", (int)pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+
+    char line[256];
+    long rss_kb = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "VmRSS:", 6) == 0) {
+            sscanf(line + 6, "%ld", &rss_kb);
+            break;
+        }
+    }
+    fclose(f);
+    return rss_kb;
 }
 
 int main(int argc, char **argv) {
@@ -86,14 +104,9 @@ int main(int argc, char **argv) {
         close(in_fd);
         close(devnull_fd);
 
-        long long as_kb = mem_limit_kb * 2;
-        if (as_kb < 2097152LL) as_kb = 2097152LL;
-        struct rlimit rl_as;
-        rl_as.rlim_cur = (rlim_t)as_kb * 1024ULL;
-        rl_as.rlim_max = (rlim_t)as_kb * 1024ULL;
-        setrlimit(RLIMIT_AS, &rl_as);
-
-        rlim_t cpu_sec = (rlim_t)((time_limit_ms + 999) / 1000 + 1);
+        // RLIMIT_AS は JVM / Go 等の仮想メモリ予約で即死するため設定せず、
+        // 実メモリ(RSS)を親プロセスの監視 + ru_maxrss で判定する。
+        rlim_t cpu_sec = (rlim_t)(((time_limit_ms + 999) / 1000) * 4 + 4);
         struct rlimit rl_cpu = { cpu_sec, cpu_sec + 1 };
         setrlimit(RLIMIT_CPU, &rl_cpu);
 
@@ -109,6 +122,8 @@ int main(int argc, char **argv) {
     struct rusage ru;
     memset(&ru, 0, sizeof(ru));
     int timed_out = 0;
+    int mem_exceeded = 0;
+    long peak_rss_kb = 0;
 
     while (1) {
         pid_t r = wait4(pid, &wstatus, WNOHANG, &ru);
@@ -132,7 +147,18 @@ int main(int argc, char **argv) {
             break;
         }
 
+        long cur_rss = read_proc_rss_kb(pid);
+        if (cur_rss > peak_rss_kb) peak_rss_kb = cur_rss;
+        if (cur_rss > mem_limit_kb) {
+            mem_exceeded = 1;
+            kill(-pid, SIGKILL);
+            wait4(pid, &wstatus, 0, &ru);
+            clock_gettime(CLOCK_MONOTONIC, &t_end);
+            break;
+        }
+
         long long rem_us = time_limit_us - elapsed_us;
+        if (rem_us > 50000LL) rem_us = 50000LL;
         struct timespec wait_ts;
         wait_ts.tv_sec = rem_us / 1000000LL;
         wait_ts.tv_nsec = (rem_us % 1000000LL) * 1000LL;
@@ -144,6 +170,7 @@ int main(int argc, char **argv) {
     long long cpu_us = (long long)ru.ru_utime.tv_sec * 1000000LL + (long long)ru.ru_utime.tv_usec +
                        (long long)ru.ru_stime.tv_sec * 1000000LL + (long long)ru.ru_stime.tv_usec;
     long mem_kb = ru.ru_maxrss;
+    if (peak_rss_kb > mem_kb) mem_kb = peak_rss_kb;
 
     int exit_code = -1;
     int sig = 0;
@@ -154,7 +181,9 @@ int main(int argc, char **argv) {
     }
 
     const char *status_str = "OK";
-    if (timed_out || wall_us > time_limit_us || cpu_us > time_limit_us || sig == SIGXCPU) {
+    if (mem_exceeded) {
+        status_str = "MLE";
+    } else if (timed_out || wall_us > time_limit_us || sig == SIGXCPU) {
         status_str = "TLE";
     } else if (mem_kb > mem_limit_kb) {
         status_str = "MLE";
